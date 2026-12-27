@@ -15120,7 +15120,7 @@ void Simulation::activate() {
             if (pkg.app_id == app_id) { title = pkg.name; break; }
         }
         if (!find_game(state_, gid)) {
-            GameRecord rec;
+            Game rec;
             rec.id = gid;
             rec.title = title;
             state_.games.push_back(std::move(rec));
