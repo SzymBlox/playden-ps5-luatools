@@ -63,6 +63,11 @@ class SessionInstallRunner : public InstallRunner {
   }
 
  protected:
+  // True when an app can install/update without a signed-in Steam account (e.g. a LuaTools package).
+  virtual bool CanRunWithoutSession(std::uint32_t app) const {
+    (void)app;
+    return false;
+  }
   // No saved session when a job starts: what the runner keeps for an account can go.
   virtual void SignedOut() {}
   virtual Result InstallApp(const StoredSession& session, std::uint32_t app, const std::string& root,
@@ -98,6 +103,11 @@ class SessionInstallRunner : public InstallRunner {
     }
     const auto session = sessions_.Load();
     if (!session.ok() || !session.value()) {
+      if (CanRunWithoutSession(*app)) {
+        StoredSession anonymous;
+        return update ? UpdateApp(anonymous, *app, root, options, cancel, progress, step, may_apply)
+                      : InstallApp(anonymous, *app, root, options, cancel, progress, step);
+      }
       SignedOut();
       result.retry_later = true;
       result.waiting = kWaitingForSignIn;

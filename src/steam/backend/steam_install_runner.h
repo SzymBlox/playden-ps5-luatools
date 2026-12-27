@@ -145,6 +145,10 @@ class SteamInstallRunner final : public SessionInstallRunner {
   void SetWorkshopBottle(std::function<std::optional<std::string>(std::uint32_t app)> bottle) {
     workshop_bottle_ = std::move(bottle);
   }
+  // Directory holding LuaTools packages (<root>/luatools/<appid>/). When set and a package exists for an app,
+  // installs/updates use its .lua keys and .manifest files directly against Steam's CDN.
+  void SetLuaToolsRoot(std::string root) { luatools_root_ = std::move(root); }
+  void SetLuaToolsToken(std::string bearer_token) { luatools_token_ = std::move(bearer_token); }
   // Optional sanitized log: the Steam app ID, step, error category and a short detail; never
   // tokens or account identifiers. Called on the install worker.
   using LogFn = InstallLogFn;
@@ -182,6 +186,7 @@ class SteamInstallRunner final : public SessionInstallRunner {
                                      const std::function<void(InstallStep)>& step) override;
 
  private:
+  bool CanRunWithoutSession(std::uint32_t app) const override;
   Result Run(const StoredSession& session, std::uint32_t id, const std::string& root, const InstallOptions& options,
              const std::atomic<bool>& cancel,
              const std::function<void(std::uint64_t, std::uint64_t, std::uint64_t)>& progress,
@@ -203,6 +208,8 @@ class SteamInstallRunner final : public SessionInstallRunner {
   const LicensedDepots* licensed_ = nullptr;
   FreeDlcMemory* free_dlc_memory_ = nullptr;
   std::function<std::optional<std::string>(std::uint32_t)> workshop_bottle_;
+  std::string luatools_root_;
+  std::string luatools_token_;
   std::atomic<std::uint32_t> current_app_{0};
 };
 

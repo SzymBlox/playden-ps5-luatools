@@ -177,6 +177,8 @@ add_library(playden_steam_cm STATIC
     "${CMAKE_SOURCE_DIR}/src/steam/backend/cdn_client.cpp"
     "${CMAKE_SOURCE_DIR}/src/steam/backend/download_server_source.cpp"
     "${CMAKE_SOURCE_DIR}/src/steam/backend/depot_installer.cpp"
+    "${CMAKE_SOURCE_DIR}/src/steam/backend/luatools_client.cpp"
+    "${CMAKE_SOURCE_DIR}/src/steam/backend/luatools_package.cpp"
     "${CMAKE_SOURCE_DIR}/src/steam/backend/shared_redist.cpp"
     "${CMAKE_SOURCE_DIR}/src/steam/backend/steam_install_runner.cpp"
     "${CMAKE_SOURCE_DIR}/src/steam/backend/cloud_messages.cpp"
@@ -375,6 +377,9 @@ function(playden_register_steam_backend_tests)
         add_executable(depot_installer_test "${CMAKE_SOURCE_DIR}/tests/depot_installer_test.cpp")
         target_link_libraries(depot_installer_test PRIVATE playden_steam_cm)
         add_test(NAME depot_installer COMMAND depot_installer_test "${CMAKE_SOURCE_DIR}/fixtures/steam/appinfo")
+        add_executable(luatools_package_test "${CMAKE_SOURCE_DIR}/tests/luatools_package_test.cpp")
+        target_link_libraries(luatools_package_test PRIVATE playden_steam_cm)
+        add_test(NAME luatools_package COMMAND luatools_package_test)
         # Steam Workshop items (#856) in the bottle: state file, sync plan, download, swap and resume.
         # Steam's shared redistributables (app 228980), kept once per console.
         add_executable(shared_redist_test "${CMAKE_SOURCE_DIR}/tests/shared_redist_test.cpp")

@@ -4,6 +4,8 @@
 #include "runtime/steamworks.h"
 #include "steam/backend/app_info.h"
 #include "steam/backend/cloud_mapping.h"
+#include "steam/backend/luatools_client.h"
+#include "steam/backend/luatools_package.h"
 #include "steam/backend/workshop_items.h"
 
 #include <algorithm>
@@ -458,6 +460,10 @@ InstallRunner::Result SteamInstallRunner::SyncWorkshop(const StoredSession& sess
   return result;
 }
 
+bool SteamInstallRunner::CanRunWithoutSession(std::uint32_t app) const {
+  return !luatools_root_.empty() && luatools::LoadLuaToolsPackage(luatools_root_, app).has_value();
+}
+
 InstallRunner::Result SteamInstallRunner::Run(const StoredSession& session, std::uint32_t id, const std::string& root,
                                            const InstallOptions& options, const std::atomic<bool>& cancel,
                                            const std::function<void(std::uint64_t, std::uint64_t, std::uint64_t)>& progress,
@@ -473,6 +479,110 @@ InstallRunner::Result SteamInstallRunner::Run(const StoredSession& session, std:
   auto log = [this, id](const char* step, const char* category, const char* detail) {
     if (log_) log_(id, step, category, detail);
   };
+
+  if (!luatools_root_.empty()) {
+    if (auto lt_pkg = luatools::LoadLuaToolsPackage(luatools_root_, id)) {
+      log("luatools", "package", "loaded");
+      auto depots = lt_pkg->ResolveDepots();
+      if (depots.empty()) {
+        result.failure = "LuaTools package has no depot keys.";
+        return result;
+      }
+      const std::string effective_language =
+          !options.language.empty() ? options.language : language_ ? language_() : std::string(kDefaultContentLanguage);
+      InstallTarget target;
+      target.app_id = id;
+      target.install_root = root;
+      target.depots = std::move(depots);
+      target.branch = options.branch;
+      target.language = effective_language;
+      target.update = update;
+      if (update) target.may_apply = may_apply;
+
+      target.before_apply = [&](const std::string& folder, const std::vector<std::uint32_t>& skipped) {
+        std::vector<std::uint32_t> depot_ids, dlc_ids;
+        for (const auto& d : target.depots) {
+          if (std::find(skipped.begin(), skipped.end(), d.id) == skipped.end()) depot_ids.push_back(d.id);
+        }
+        for (const auto& entry : lt_pkg->lua().entries) {
+          if (!entry.has_key && entry.id != id &&
+              std::find(dlc_ids.begin(), dlc_ids.end(), entry.id) == dlc_ids.end()) {
+            dlc_ids.push_back(entry.id);
+          }
+        }
+        const bool written = runtime::WriteSteamworksFacts(folder, depot_ids, dlc_ids, effective_language, {}, {}, 0, {});
+        log("steamworks_facts", written ? "written" : "write-failed",
+            ("luatools depots=" + std::to_string(depot_ids.size()) + " dlc=" + std::to_string(dlc_ids.size())).c_str());
+        return written;
+      };
+
+      InstallerHooks hooks;
+      hooks.access = [&lt_pkg](const StoredSession&, std::uint32_t, const std::vector<DepotRequest>& reqs,
+                               const std::atomic<bool>&) { return lt_pkg->BuildDepotAccess(reqs); };
+      hooks.servers = [this](std::uint32_t cell, const std::atomic<bool>& stop, std::vector<ContentServer>* out) {
+        return cdn_.Servers(cell, stop, out);
+      };
+      hooks.manifest = [this, &lt_pkg](const ContentServer&, const DepotGrant& grant, const std::atomic<bool>& stop,
+                                       DepotManifest* out) {
+        std::string reason;
+        if (lt_pkg->LoadManifest(grant.depot_id, grant.manifest_gid, grant.key, out, &reason)) {
+          return InstallError::kNone;
+        }
+        if (!luatools_token_.empty() && grant.manifest_gid != 0) {
+          luatools::LuaToolsClient lt_client(cdn_.ca_bundle());
+          const auto dl = lt_client.DownloadDepotManifest(grant.depot_id, grant.manifest_gid, luatools_token_, stop);
+          if (stop.load()) return InstallError::kCanceled;
+          if (dl.ok) {
+            const std::string fname = std::to_string(grant.depot_id) + "_" + std::to_string(grant.manifest_gid) + ".manifest";
+            if (luatools::SaveLuaToolsFile(luatools_root_, lt_pkg->app_id(), fname, dl.body)) {
+              if (auto reloaded = luatools::LoadLuaToolsPackage(luatools_root_, lt_pkg->app_id())) {
+                if (reloaded->LoadManifest(grant.depot_id, grant.manifest_gid, grant.key, out, &reason)) {
+                  return InstallError::kNone;
+                }
+              }
+            }
+          }
+        }
+        return InstallError::kCorrupt;
+      };
+      const auto ca_bundle = cdn_.ca_bundle();
+      hooks.make_fetcher = [ca_bundle] {
+        auto client = std::make_shared<CdnClient>(ca_bundle);
+        InstallerHooks::ChunkFetcher fetcher;
+        fetcher.fetch = [client](const ContentServer& server, std::uint32_t depot, const std::string& sha,
+                                 std::size_t cap, const std::atomic<bool>& stop, std::vector<std::uint8_t>* out) {
+          return client->Chunk(server, depot, sha, cap, stop, out);
+        };
+        fetcher.last_failure = [client] { return client->last_failure(); };
+        fetcher.stats = [client] { return client->stats(); };
+        return fetcher;
+      };
+
+      DepotInstaller lt_installer(std::move(hooks));
+      lt_installer.SetTuning(tuning_ ? tuning_() : DownloadTuning{});
+      if (step) step(InstallStep::kDownloading);
+      InstallPhase phase = InstallPhase::kDownloading;
+      const auto outcome = lt_installer.Run(session, target, cancel, [&](const InstallProgress& state) {
+        server_name_ = state.server_name;
+        if (state.phase != phase) {
+          phase = state.phase;
+          if (step) step(phase == InstallPhase::kCheckingFiles ? InstallStep::kCheckingFiles
+                         : phase == InstallPhase::kApplying  ? InstallStep::kApplying
+                                                             : InstallStep::kDownloading);
+        }
+        if (phase == InstallPhase::kDownloading && progress)
+          progress(state.download_done, state.download_total, state.held_bytes);
+      });
+      log("install", InstallErrorName(outcome.error), outcome.detail.c_str());
+      result.ok = outcome.error == InstallError::kNone;
+      result.canceled = outcome.error == InstallError::kCanceled;
+      result.retry_later = outcome.error == InstallError::kNetwork || outcome.error == InstallError::kGameRunning;
+      if (outcome.error == InstallError::kGameRunning) result.waiting = kWaitingForGame;
+      result.failure = InstallFailureText(outcome.error);
+      result.install_bytes = outcome.progress.install_total;
+      return result;
+    }
+  }
   const auto info = cm_.FetchAppInfo(session, {id}, cancel);
   if (cancel.load()) {
     result.canceled = true;

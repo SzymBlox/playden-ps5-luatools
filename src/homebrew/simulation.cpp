@@ -1789,6 +1789,97 @@ void Simulation::RequestImport(ImportRequest request) {
 
 std::vector<ImportRequest> Simulation::TakeImportRequests() { return std::exchange(pending_import_requests_, {}); }
 
+void Simulation::UpdateLuaToolsPackages(std::vector<LiveLuaToolsPackage> packages, std::string root) {
+    if (!live()) return;
+    if (packages == state_.luatools_packages && root == state_.luatools_root) return;
+    state_.luatools_packages = std::move(packages);
+    state_.luatools_root = std::move(root);
+    refresh_luatools_sheet();
+    rebuild_view();
+}
+
+bool Simulation::TakeLuaToolsRefresh() { return std::exchange(pending_luatools_refresh_, false); }
+
+std::vector<LuaToolsRequest> Simulation::TakeLuaToolsRequests() {
+    return std::exchange(pending_luatools_requests_, {});
+}
+
+void Simulation::UpdateLuaToolsSearch(std::vector<LiveLuaToolsSearchItem> results, std::string status) {
+    if (!live()) return;
+    state_.luatools_busy = false;
+    state_.luatools_results = std::move(results);
+    state_.luatools_status = std::move(status);
+    refresh_luatools_sheet();
+    rebuild_view();
+}
+
+void Simulation::UpdateLuaToolsSources(std::uint32_t app_id, std::vector<LiveLuaToolsSource> sources, std::string status) {
+    if (!live()) return;
+    state_.luatools_busy = false;
+    state_.luatools_selected_app = app_id;
+    state_.luatools_sources = std::move(sources);
+    state_.luatools_status = std::move(status);
+    refresh_luatools_sheet();
+    rebuild_view();
+}
+
+void Simulation::UpdateLuaToolsDownload(std::uint32_t app_id, bool ok, std::string status) {
+    if (!live()) return;
+    state_.luatools_busy = false;
+    state_.luatools_status = std::move(status);
+    if (ok) pending_luatools_refresh_ = true;
+    push_notice({"luatools-dl", ok ? ("Manifest downloaded for " + std::to_string(app_id)) : state_.luatools_status,
+                 "", !ok, kLiveNoticeSeconds});
+    refresh_luatools_sheet();
+    rebuild_view();
+}
+
+std::vector<std::string> Simulation::luatools_sheet_actions() const {
+    std::vector<std::string> actions{"luatools-search", "luatools-featured"};
+    if (state_.luatools_selected_app != 0) {
+        actions.push_back("luatools-selected-heading");
+        for (std::size_t i = 0; i < state_.luatools_sources.size(); ++i)
+            actions.push_back("luatools-dl-" + std::to_string(i));
+    }
+    if (!state_.luatools_results.empty()) {
+        actions.push_back("luatools-results-heading");
+        for (const auto& item : state_.luatools_results)
+            actions.push_back("luatools-pick-" + std::to_string(item.app_id));
+    }
+    actions.push_back("luatools-local-heading");
+    if (state_.luatools_packages.empty()) {
+        actions.push_back("luatools-none");
+    } else {
+        for (const auto& pkg : state_.luatools_packages)
+            actions.push_back("luatools-app-" + std::to_string(pkg.app_id));
+    }
+    actions.push_back("luatools-refresh");
+    actions.push_back("luatools-token");
+    actions.push_back("cancel");
+    return actions;
+}
+
+void Simulation::open_luatools_sheet() {
+    pending_luatools_refresh_ = true;
+    auto actions = luatools_sheet_actions();
+    const int focus = state_.luatools_packages.empty() ? 0 : 1;
+    open_modal({"luatools-menu", "LuaTools Manifests", state_.navigation.focus_key, std::move(actions), focus, false});
+}
+
+void Simulation::refresh_luatools_sheet() {
+    auto& modals = state_.navigation.modals;
+    for (std::size_t index = 0; index < modals.size(); ++index) {
+        auto& modal = modals[index];
+        if (modal.id != "luatools-menu") continue;
+        const auto focused = modal.action_keys[static_cast<std::size_t>(modal.focused_action)];
+        modal.action_keys = luatools_sheet_actions();
+        const auto found = std::find(modal.action_keys.begin(), modal.action_keys.end(), focused);
+        modal.focused_action = found == modal.action_keys.end() ? 0 : static_cast<int>(found - modal.action_keys.begin());
+        if (index + 1 == modals.size())
+            state_.navigation.focus_key = modal.action_keys[static_cast<std::size_t>(modal.focused_action)];
+    }
+}
+
 std::vector<std::string> Simulation::import_sheet_actions() const {
     std::vector<std::string> actions{"import-look"};
     for (const auto& [volume, name] : kImportGroups) {
@@ -9013,6 +9104,18 @@ void Simulation::rebuild_view() {
         if (modal.id == "import-games")
             view_.subtitle = state_.import_candidates.empty() ? kImportEmptyText
                 : "Games found in playden/import on your drives and in /data/playden-import. Choose one to add it.";
+        if (modal.id == "luatools-menu") {
+            const std::string folder = state_.luatools_root.empty()
+                ? std::string("luatools/")
+                : (state_.luatools_root + "/luatools/");
+            if (state_.luatools_busy) {
+                view_.subtitle = state_.luatools_status.empty() ? "Contacting Steam / LuaTools…" : state_.luatools_status;
+            } else if (!state_.luatools_status.empty()) {
+                view_.subtitle = state_.luatools_status;
+            } else {
+                view_.subtitle = "Search Steam games by name or AppID, download manifests, or install local packages from " + folder;
+            }
+        }
         const auto* import_programs = modal.id == "import-programs" ? import_candidate(import_programs_key_) : nullptr;
         if (import_programs)
             view_.subtitle = import_programs->ascii_ok ? "Choose the program that starts the game." : kImportCopyOnlyText;
@@ -10452,6 +10555,85 @@ void Simulation::rebuild_view() {
                 item.title = state_.import_scanning ? "Looking for games…" : "Look for games";
                 if (state_.import_scanning) { item.kind = RowKind::Status; item.enabled = false; }
             }
+            else if (modal.id == "luatools-menu" && action_key == "luatools-search") {
+                item.title = "Search Steam / AppID";
+                item.value = state_.luatools_query.empty() ? std::string("Type name or ID") : state_.luatools_query;
+                item.subtitle = "Find a Steam game by name or enter its AppID (e.g. Portal 2 or 620)";
+            }
+            else if (modal.id == "luatools-menu" && action_key == "luatools-featured") {
+                item.title = "Browse Top Sellers";
+                item.subtitle = "Load popular Steam games to fetch manifests";
+                item.enabled = !state_.luatools_busy;
+            }
+            else if (modal.id == "luatools-menu" && action_key == "luatools-selected-heading") {
+                item.kind = RowKind::Heading;
+                item.action.clear();
+                item.enabled = false;
+                item.title = "Sources for " + (state_.luatools_selected_name.empty()
+                    ? ("AppID " + std::to_string(state_.luatools_selected_app))
+                    : state_.luatools_selected_name);
+            }
+            else if (modal.id == "luatools-menu" && action_key.rfind("luatools-dl-", 0) == 0) {
+                const auto idx = static_cast<std::size_t>(std::stoul(action_key.substr(12)));
+                if (idx < state_.luatools_sources.size()) {
+                    const auto& src = state_.luatools_sources[idx];
+                    item.title = "Download from " + src.name;
+                    item.value = src.status;
+                    item.subtitle = "Fetch " + std::to_string(state_.luatools_selected_app) + ".zip into LuaTools manifests";
+                    item.enabled = !state_.luatools_busy;
+                }
+            }
+            else if (modal.id == "luatools-menu" && action_key == "luatools-results-heading") {
+                item.kind = RowKind::Heading;
+                item.action.clear();
+                item.enabled = false;
+                item.title = "Steam Search Results";
+            }
+            else if (modal.id == "luatools-menu" && action_key.rfind("luatools-pick-", 0) == 0) {
+                const auto app_id = static_cast<std::uint32_t>(std::stoul(action_key.substr(14)));
+                for (const auto& r : state_.luatools_results) {
+                    if (r.app_id != app_id) continue;
+                    item.title = r.name;
+                    item.value = "AppID " + std::to_string(r.app_id);
+                    item.subtitle = "Check available LuaTools manifest sources";
+                    item.game_id = GameId::Steam(r.app_id);
+                    break;
+                }
+            }
+            else if (modal.id == "luatools-menu" && action_key == "luatools-local-heading") {
+                item.kind = RowKind::Heading;
+                item.action.clear();
+                item.enabled = false;
+                item.title = "Ready Manifests (Click to Install)";
+            }
+            else if (modal.id == "luatools-menu" && action_key == "luatools-token") {
+                item.title = "lua.tools Account Token";
+                item.value = state_.luatools_token.empty() ? std::string("Not set") : std::string("Configured");
+                item.subtitle = "Bearer token for downloading manifests from lua.tools";
+            }
+            else if (modal.id == "luatools-menu" && action_key == "luatools-refresh") {
+                item.title = "Scan for manifests";
+                item.subtitle = "Extract <appid>.zip archives and reload .lua + .manifest packages";
+            }
+            else if (modal.id == "luatools-menu" && action_key == "luatools-none") {
+                item.kind = RowKind::Status;
+                item.title = "No LuaTools manifests found";
+                item.subtitle = "Add <appid>.zip or <appid>/<appid>.lua + .manifest files, then choose Scan for manifests.";
+                item.enabled = false;
+            }
+            else if (modal.id == "luatools-menu" && action_key.rfind("luatools-app-", 0) == 0) {
+                const auto app_id = static_cast<std::uint32_t>(std::stoul(action_key.substr(13)));
+                for (const auto& pkg : state_.luatools_packages) {
+                    if (pkg.app_id != app_id) continue;
+                    item.title = pkg.name;
+                    item.value = pkg.total_bytes > 0 ? format_bytes(pkg.total_bytes) : std::string("Ready");
+                    item.subtitle = "AppID " + std::to_string(pkg.app_id) + " · " +
+                                    std::to_string(pkg.depot_count) + (pkg.depot_count == 1 ? " depot · " : " depots · ") +
+                                    std::to_string(pkg.manifest_count) + (pkg.manifest_count == 1 ? " manifest" : " manifests");
+                    item.game_id = GameId::Steam(pkg.app_id);
+                    break;
+                }
+            }
             else if (modal.id == "import-games" && action_key.rfind("import-group-", 0) == 0) {
                 item.kind = RowKind::Heading;
                 item.action.clear();
@@ -10887,6 +11069,7 @@ void Simulation::rebuild_view() {
             if (epic_store_enabled_) row("startup-epic", RowKind::Action, "Sign in to Epic", "epic-sign-in");
             // Games from a drive or the drop folder need no store account.
             row("startup-import", RowKind::Action, "Import games", "import-manage");
+            row("startup-luatools", RowKind::Action, "LuaTools Manifests", "luatools-manage");
             row("startup-skip", RowKind::Action, "Skip for now", "skip");
         }
     } else if (state_.navigation.route == Route::SignIn && state_.sign_in.step != SignInStep::Qr &&
@@ -11048,6 +11231,7 @@ void Simulation::rebuild_view() {
             row("home-library", RowKind::Action, "Open Library", "library");
             row("home-import", RowKind::Action, "Import games", "import-manage");
         }
+        row("home-luatools", RowKind::Action, "LuaTools", "luatools-manage");
         if (connect) row("home-connect", RowKind::Action, "Connect a store", "connect");
         auto add_shelf = [this](const playden::homebrew::Shelf& source, int shelf_index) {
             ViewData::Shelf shelf;
@@ -12068,6 +12252,13 @@ void Simulation::rebuild_view() {
                                              [](const LiveImportCandidate& candidate) { return !candidate.imported.valid(); });
             if (found > 0) entry.value = std::to_string(found) + " found";
         }
+        {
+            auto& lt = add("settings-luatools", RowKind::Action, "LuaTools Manifests", "luatools-manage");
+            lt.subtitle = "Browse and install Steam games from LuaTools .lua and .manifest packages";
+            if (!state_.luatools_packages.empty())
+                lt.value = std::to_string(state_.luatools_packages.size()) +
+                           (state_.luatools_packages.size() == 1 ? " manifest" : " manifests");
+        }
         heading("Saves and data");
         if (live()) {
             auto& cloud = add("settings-cloud-saves", RowKind::Toggle, "Sync Cloud saves automatically", "toggle-cloud-saves");
@@ -12848,6 +13039,31 @@ void Simulation::commit_editor() {
     if (state_.editor.purpose == "Preset name") { commit_my_preset_name(); return; }
     if (state_.editor.purpose == "Template name") { commit_my_template_name(); return; }
     if (state_.editor.purpose == "Search") { state_.library.query = TrimLibraryQuery(state_.editor.value); reconcile_library_selection(state_); }
+    else if (state_.editor.purpose == "LuaTools search") {
+        state_.editor.active = false;
+        const auto q = trimmed(state_.editor.value);
+        state_.luatools_query = q;
+        if (!q.empty()) {
+            if (const auto parsed = rt::ParseSteamAppId(q); parsed && *parsed > 0 && std::to_string(*parsed) == q) {
+                state_.luatools_busy = true;
+                state_.luatools_selected_app = *parsed;
+                state_.luatools_selected_name = "AppID " + q;
+                state_.luatools_status = "Checking manifest sources for " + q + "…";
+                if (live()) pending_luatools_requests_.push_back({LuaToolsRequestKind::CheckSources, *parsed, "", "", ""});
+            } else {
+                state_.luatools_busy = true;
+                state_.luatools_status = "Searching Steam for \"" + q + "\"…";
+                if (live()) pending_luatools_requests_.push_back({LuaToolsRequestKind::Search, 0, q, "", ""});
+            }
+        }
+        return;
+    }
+    else if (state_.editor.purpose == "LuaTools token") {
+        state_.editor.active = false;
+        state_.luatools_token = trimmed(state_.editor.value);
+        state_.luatools_status = state_.luatools_token.empty() ? "Token cleared." : "lua.tools token saved.";
+        return;
+    }
     else if (state_.editor.purpose == "Search recipes") {
         // The chooser lists the games whose name matches; the first is focused.
         state_.editor.active = false;
@@ -14863,6 +15079,60 @@ void Simulation::activate() {
         }
     } else if (action_name == "import-manage") {
         open_import_sheet();
+    } else if (action_name == "luatools-manage") {
+        open_luatools_sheet();
+    } else if (action_name == "luatools-search") {
+        start_editor("LuaTools search", state_.luatools_query, false);
+    } else if (action_name == "luatools-token") {
+        start_editor("LuaTools token", state_.luatools_token, true);
+    } else if (action_name == "luatools-featured") {
+        state_.luatools_busy = true;
+        state_.luatools_status = "Loading Steam Top Sellers…";
+        if (live()) pending_luatools_requests_.push_back({LuaToolsRequestKind::Featured, 0, "", "", ""});
+    } else if (action_name.rfind("luatools-pick-", 0) == 0) {
+        const auto app_id = static_cast<std::uint32_t>(std::stoul(action_name.substr(14)));
+        state_.luatools_selected_app = app_id;
+        state_.luatools_selected_name = "AppID " + std::to_string(app_id);
+        for (const auto& r : state_.luatools_results) {
+            if (r.app_id == app_id) { state_.luatools_selected_name = r.name; break; }
+        }
+        state_.luatools_busy = true;
+        state_.luatools_status = "Checking manifest sources for " + state_.luatools_selected_name + "…";
+        if (live()) pending_luatools_requests_.push_back({LuaToolsRequestKind::CheckSources, app_id, "", "", ""});
+    } else if (action_name.rfind("luatools-dl-", 0) == 0) {
+        const auto idx = static_cast<std::size_t>(std::stoul(action_name.substr(12)));
+        if (idx < state_.luatools_sources.size() && state_.luatools_selected_app != 0) {
+            const auto& src = state_.luatools_sources[idx];
+            state_.luatools_busy = true;
+            state_.luatools_status = "Downloading manifest from " + src.name + "…";
+            if (live()) {
+                pending_luatools_requests_.push_back(
+                    {LuaToolsRequestKind::DownloadManifest, state_.luatools_selected_app, "", src.name, state_.luatools_token});
+            }
+        }
+    } else if (action_name == "luatools-refresh") {
+        pending_luatools_refresh_ = true;
+    } else if (action_name.rfind("luatools-app-", 0) == 0) {
+        const auto app_id = static_cast<std::uint32_t>(std::stoul(action_name.substr(13)));
+        const GameId gid = GameId::Steam(app_id);
+        std::string title = "Steam app " + std::to_string(app_id);
+        for (const auto& pkg : state_.luatools_packages) {
+            if (pkg.app_id == app_id) { title = pkg.name; break; }
+        }
+        if (!find_game(state_, gid)) {
+            GameRecord rec;
+            rec.id = gid;
+            rec.title = title;
+            state_.games.push_back(std::move(rec));
+        }
+        state_.navigation.modals.clear();
+        InstallRequest req;
+        req.kind = InstallRequestKind::Install;
+        req.game_id = gid;
+        if (live()) pending_install_requests_.push_back(std::move(req));
+        state_.navigation.route = Route::Downloads;
+        state_.navigation.focus_key = "downloads";
+        push_notice({"luatools-install", "Queued " + title, "", false, kLiveNoticeSeconds});
     } else if (action_name == "import-look") {
         look_for_games();
     } else if (action_name.rfind("import-candidate-", 0) == 0) {

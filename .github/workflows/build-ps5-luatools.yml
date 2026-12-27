@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Build PlayDen PS5 + LuaTools
+
+on:
+  push:
+    branches: [main, master, develop]
+  workflow_dispatch:
+
+jobs:
+  build-ps5:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build tools
+        run: brew install cmake ninja pkgconf sdl2-compat llvm@18 python
+
+      - name: Fetch PS5 toolchain deps
+        run: ./scripts/fetch-deps.sh
+
+      - name: Build Lapy root helper
+        run: ./scripts/build-lapy-helper.sh
+
+      - name: Build PS5 package
+        run: PLAYDEN_DEV_BUILD=ON ./scripts/build-homebrew-ps5.sh
+
+      - name: Upload PS5 package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: playden-ps5-luatools-FAKE77031
+          path: build/homebrew-ps5/dist/FAKE77031
+          if-no-files-found: error

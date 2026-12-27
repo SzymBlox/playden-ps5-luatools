@@ -173,6 +173,10 @@ class Controller {
   // model's import requests (look for games, add, remove) go to it, and removing an imported game
   // removes its PS5 title first, keeping its bottle as kept data. Set before the first Tick.
   void SetLocalLibrary(stores::local::LocalLibrarySource* local) { local_ = local; }
+  void SetLuaToolsRoot(std::string root, std::string ca_bundle = {}) {
+    luatools_root_ = std::move(root);
+    luatools_ca_bundle_ = std::move(ca_bundle);
+  }
   // The sign-in generation of another store's account: starts at 1 and goes up at each sign-in, offline start,
   // sign-out and expiry, so work asked for under an older one can be dropped. 0 for Steam (its own is the model's
   // account generation) and for a store with no account registered.
@@ -627,5 +631,13 @@ class Controller {
   bool password_sign_in_ = false;
   bool begin_password_after_clear_ = false;
   std::array<std::int64_t, 9> tick_us_{};
+  std::string luatools_root_;
+  std::string luatools_ca_bundle_;
+  bool luatools_scanned_ = false;
+  std::atomic<bool> luatools_cancel_{false};
+  std::thread luatools_worker_;
+  std::mutex luatools_mutex_;
+  std::function<void()> luatools_done_;
+  void TickLuaTools();
 };
 }

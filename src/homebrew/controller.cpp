@@ -1,4 +1,7 @@
 #include "homebrew/controller.hpp"
+
+#include "steam/backend/luatools_client.h"
+#include "steam/backend/luatools_package.h"
 #include "homebrew/store_art.hpp"
 #include "homebrew/program_icon.hpp"
 #include "runtime/kit_version.h"
@@ -156,6 +159,8 @@ bool Controller::HandOverForHome(const GameId& game) {
 void Controller::Shutdown() {
   if (shut_down_) return;
   shut_down_ = true;
+  luatools_cancel_.store(true);
+  if (luatools_worker_.joinable()) luatools_worker_.join();
   if (recipe_imports_) recipe_imports_->Close();
   // The model reads recipe objects through the service, which its owner shuts down after this.
   if (community_) {
@@ -369,6 +374,7 @@ void Controller::AdvanceOrganizationClear() {
 }
 void Controller::Tick() {
   if (!service_) return;
+  TickLuaTools();
   model_.SetWallClock(std::chrono::duration_cast<std::chrono::seconds>(
       std::chrono::system_clock::now().time_since_epoch()).count());
   for (const auto request : model_.TakeServiceActions()) {
@@ -2305,6 +2311,98 @@ void Controller::ProjectLocations(const std::vector<steam::InstalledGame>& manag
       game_volumes_[location.game] = location.volume_id;
     }
 }
+void Controller::TickLuaTools() {
+  if (luatools_root_.empty()) return;
+  {
+    std::function<void()> done;
+    {
+      std::lock_guard<std::mutex> lock(luatools_mutex_);
+      done = std::move(luatools_done_);
+      luatools_done_ = nullptr;
+    }
+    if (done) done();
+  }
+  const bool refresh = model_.TakeLuaToolsRefresh();
+  if (!luatools_scanned_ || refresh) {
+    luatools_scanned_ = true;
+    steam::luatools::ScanAndExtractLuaToolsZips(luatools_root_);
+    const auto found = steam::luatools::ListLuaToolsPackages(luatools_root_);
+    std::vector<LiveLuaToolsPackage> packages;
+    packages.reserve(found.size());
+    for (const auto& info : found) {
+      LiveLuaToolsPackage item;
+      item.app_id = info.app_id;
+      item.name = info.name;
+      item.depot_count = info.depot_count;
+      item.manifest_count = info.manifest_count;
+      item.total_bytes = info.total_size;
+      packages.push_back(std::move(item));
+    }
+    model_.UpdateLuaToolsPackages(std::move(packages), luatools_root_);
+  }
+  const auto reqs = model_.TakeLuaToolsRequests();
+  if (reqs.empty()) return;
+  const auto req = reqs.back();
+  if (luatools_worker_.joinable()) luatools_worker_.join();
+  luatools_cancel_.store(false);
+  const std::string root = luatools_root_;
+  const std::string ca = luatools_ca_bundle_;
+  luatools_worker_ = std::thread([this, req, root, ca]() {
+    steam::luatools::LuaToolsClient client(ca);
+    std::function<void()> apply;
+    if (req.kind == LuaToolsRequestKind::Search || req.kind == LuaToolsRequestKind::Featured) {
+      std::string err;
+      const auto found = req.kind == LuaToolsRequestKind::Featured
+          ? client.FetchFeaturedGames(luatools_cancel_, &err)
+          : client.SearchSteamStore(req.query, luatools_cancel_, &err);
+      if (luatools_cancel_.load()) return;
+      std::vector<LiveLuaToolsSearchItem> items;
+      items.reserve(found.size());
+      for (const auto& e : found) items.push_back({e.app_id, e.name});
+      std::string status = !err.empty()
+          ? ("Steam search failed: " + err)
+          : items.empty() ? "No games found on Steam."
+          : ("Found " + std::to_string(items.size()) + " games. Pick one to check LuaTools sources.");
+      apply = [this, items = std::move(items), status = std::move(status)]() mutable {
+        model_.UpdateLuaToolsSearch(std::move(items), std::move(status));
+      };
+    } else if (req.kind == LuaToolsRequestKind::CheckSources) {
+      std::string err;
+      const auto map = client.CheckSources(req.app_id, luatools_cancel_, &err);
+      if (luatools_cancel_.load()) return;
+      std::vector<LiveLuaToolsSource> srcs;
+      for (const auto& [k, v] : map) srcs.push_back({k, v});
+      std::string status = !err.empty()
+          ? ("Source check failed: " + err)
+          : srcs.empty() ? ("No LuaTools manifest sources found for " + std::to_string(req.app_id))
+          : ("Choose a source to download " + std::to_string(req.app_id) + ".zip");
+      apply = [this, app_id = req.app_id, srcs = std::move(srcs), status = std::move(status)]() mutable {
+        model_.UpdateLuaToolsSources(app_id, std::move(srcs), std::move(status));
+      };
+    } else if (req.kind == LuaToolsRequestKind::DownloadManifest) {
+      const auto dl = client.DownloadManifestZip(req.app_id, req.source, req.token, luatools_cancel_);
+      if (luatools_cancel_.load()) return;
+      bool ok = false;
+      std::string status;
+      if (!dl.ok) {
+        status = "Download failed (" + dl.error + "). Check your lua.tools token.";
+      } else {
+        std::string save_err;
+        ok = steam::luatools::SaveLuaToolsZip(root, req.app_id, dl.body, &save_err);
+        status = ok ? ("Downloaded and extracted manifest for AppID " + std::to_string(req.app_id))
+                    : ("Extract failed: " + save_err);
+      }
+      apply = [this, app_id = req.app_id, ok, status = std::move(status)]() mutable {
+        model_.UpdateLuaToolsDownload(app_id, ok, std::move(status));
+      };
+    }
+    if (apply) {
+      std::lock_guard<std::mutex> lock(luatools_mutex_);
+      luatools_done_ = std::move(apply);
+    }
+  });
+}
+
 void Controller::TickImports() {
   if (!local_) return;
   // The locations reflect a Local snapshot once one was seen on an earlier tick (TickInstalls projects them).

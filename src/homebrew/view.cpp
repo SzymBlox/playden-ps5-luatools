@@ -4771,7 +4771,7 @@ class Render::Impl
             {"choice-picker", "Game settings"}, {"preset-picker", "Game settings"}, {"button-mapping", "Game settings"}, {"controller-panel", "Game settings"}, {"hold-templates", "Touchpad hold"},
             {"game-settings", "Playden"}, {"game-settings-list", "Game settings"}, {"game-maintenance", "Playden"}, {"kept-data", "Settings"}, {"leftover-titles", "Settings"},
             {"download-server", "Settings"}, {"update-track", "Settings"},
-            {"import-games", "Library"}, {"import-programs", "Import games"}, {"steam-programs", "Setup"}, {"import-choice", "Import games"},
+            {"import-games", "Library"}, {"luatools-menu", "LuaTools"}, {"import-programs", "Import games"}, {"steam-programs", "Setup"}, {"import-choice", "Import games"},
             {"import-storage", "Import games"}, {"move-storage", "Move game"}, {"share-recipe", "Game settings"}, {"vote-recipe", "Community recipes"}, {"feedback", "Feedback"}, {"share-as", "Community"},
             {"job-actions", "Downloads"}, {"prep-actions", "Preparation"}, {"storage-details", "Storage"}, {"context", "Game"}, {"compatibility", "Game"}, {"compat-notes", "Game"}, {"drm-notices", "Game"}, {"collections", "Game"}, {"collections-manage", "Library"},
             {"filters", "Library"}, {"filter-compat", "Library"}, {"filter-store", "Library"}, {"logs-controls", "Logs"}, {"setting-value", "Settings"}, {"diagnostics", "Settings"},
@@ -4921,7 +4921,7 @@ class Render::Impl
                           view.surface == "controller" || view.surface == "logs" ||
                           view.surface == "storage" || view.surface == "move-storage" || view.surface == "install" || view.surface == "update" || view.surface == "kept-data" || view.surface == "leftover-titles" ||
                           view.surface == "download-server" || view.surface == "update-track" ||
-                          view.surface == "import-games" ||
+                          view.surface == "import-games" || view.surface == "luatools-menu" ||
                           view.surface == "import-programs" || view.surface == "steam-programs" ||
                           view.surface == "setup-programs" || view.surface == "share-recipe" || view.surface == "vote-recipe" ||
                           view.surface == "feedback" || view.surface == "share-as" || layout_sheet(view.surface);
@@ -5602,9 +5602,9 @@ class Render::Impl
                                     view.surface == "vote-recipe" || view.surface == "feedback" || view.surface == "share-as" ||
                                     view.surface == "controller-layout" || layout_sheet(view.surface);
         // The Import sheets: each folder's path (or why it can't be added) under its name.
-        const bool import_sheet = view.surface == "import-games" || view.surface == "import-programs" ||
-                                  view.surface == "import-choice" || view.surface == "steam-programs" ||
-                                  view.surface == "setup-programs";
+        const bool import_sheet = view.surface == "import-games" || view.surface == "luatools-menu" ||
+                                  view.surface == "import-programs" || view.surface == "import-choice" ||
+                                  view.surface == "steam-programs" || view.surface == "setup-programs";
         // Join and Invite friends: a line under a row that says what it does.
         const bool friends_sheet = view.surface == "join-lobby" || view.surface == "invite-friends";
         // About: each fact as its name over its value and note, at the row's full width, wrapped and never cut.

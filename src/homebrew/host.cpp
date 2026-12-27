@@ -729,6 +729,7 @@ int main(int argc, char** argv) {
         install_runner->SetContentLanguage([] { return selected_content_language(); });
         install_runner->SetLicensedDepots(&licensed_depots);
         install_runner->SetFreeDlcMemory(free_dlc_memory.get());
+        install_runner->SetLuaToolsRoot(options->data_directory.string());
         install_runner->SetLog([log_directory](std::uint32_t app, const char* step, const char* category, const char* detail) {
             char line[640];
             if (std::string(step) == "install-removal")
@@ -942,6 +943,7 @@ int main(int argc, char** argv) {
         services = std::make_unique<playden::homebrew::Controller>(simulation, *stores, persistence.get(), installs.get(),
                                                                    cloud.get(), nullptr, auth_log);
         services->SetLocalLibrary(local);
+        services->SetLuaToolsRoot(options->data_directory.string(), PLAYDEN_HOMEBREW_CA_BUNDLE);
         services->SetDownloadServers(servers.get());
         services->SetWorkshopListing(workshop_listing.get());
         if (gog) gog->Attach(*services);

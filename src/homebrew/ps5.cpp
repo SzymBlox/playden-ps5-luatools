@@ -553,6 +553,7 @@ int main() {
         install_runner.SetContentLanguage([] { return selected_content_language(); });
         install_runner.SetLicensedDepots(&licensed_depots);
         install_runner.SetFreeDlcMemory(&free_dlc_memory);
+        install_runner.SetLuaToolsRoot(user_root);
         install_runner.SetLog([](std::uint32_t app, const char* step, const char* category, const char* detail) {
             char line[640];
             if (std::string(step) == "install-removal")
@@ -1683,6 +1684,7 @@ int main() {
         if (!web_probe_on) services.SetWebAccess(&web);
         services.SetRecipeImports(recipe_imports);
         services.SetLocalLibrary(local_library);
+        services.SetLuaToolsRoot(user_root, paths.trust_store);
         playden::steam::StoreDetailsService store_details(playden::homebrew::StoreFetch(paths.trust_store));
         if (epic) store_details.SetResolver(playden::Store::kEpic, epic->StoreDetailsResolver());
         if (ea) store_details.SetResolver(playden::Store::kEa, ea->StoreDetailsResolver());

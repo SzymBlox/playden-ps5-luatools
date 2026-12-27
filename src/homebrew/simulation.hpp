@@ -1088,6 +1088,37 @@ struct ModalEntry {
     GameId saves_game;  // the Cloud saves choice: draws this game's Steam Cloud / This console table above the buttons
 };
 
+struct LiveLuaToolsPackage {
+    std::uint32_t app_id = 0;
+    std::string name;
+    std::size_t depot_count = 0;
+    std::size_t manifest_count = 0;
+    std::uint64_t total_bytes = 0;
+    bool operator==(const LiveLuaToolsPackage& o) const {
+        return app_id == o.app_id && name == o.name && depot_count == o.depot_count &&
+               manifest_count == o.manifest_count && total_bytes == o.total_bytes;
+    }
+};
+
+struct LiveLuaToolsSearchItem {
+    std::uint32_t app_id = 0;
+    std::string name;
+};
+
+struct LiveLuaToolsSource {
+    std::string name;
+    std::string status;
+};
+
+enum class LuaToolsRequestKind { RefreshLocal, Search, Featured, CheckSources, DownloadManifest };
+struct LuaToolsRequest {
+    LuaToolsRequestKind kind = LuaToolsRequestKind::RefreshLocal;
+    std::uint32_t app_id = 0;
+    std::string query;
+    std::string source;
+    std::string token;
+};
+
 struct Navigation {
     Route route = Route::Startup;
     Route detail_origin = Route::Library;
@@ -1226,6 +1257,16 @@ struct State {
     std::map<GameId, std::string> also_on_drives;       // live: a game's folder is on this USB volume too
     std::vector<LiveImportCandidate> import_candidates; // live: folders on the drives that could be imported
     bool import_scanning = false;                       // live: Playden is looking for games to import
+    std::vector<LiveLuaToolsPackage> luatools_packages; // live: LuaTools manifest packages found on disk
+    std::string luatools_root;                          // live: <data_dir>/luatools path shown in the menu
+    std::string luatools_query;                         // live: last search text or AppID
+    std::string luatools_token;                         // live: optional lua.tools Bearer token
+    bool luatools_busy = false;                         // live: search/check/download running
+    std::string luatools_status;                        // live: status or error line in LuaTools menu
+    std::vector<LiveLuaToolsSearchItem> luatools_results;
+    std::uint32_t luatools_selected_app = 0;
+    std::string luatools_selected_name;
+    std::vector<LiveLuaToolsSource> luatools_sources;
     LiveSavesJob saves_job;                             // live: the Saves tab's running check or Sync all
     // Steam friends (online-steam only): the Friends tab and a game's Friends playing. friends_connected: Playden's
     // Steam session is logged on; friends_need_sign_in: no stored Steam sign-in to log it on with.
@@ -1551,6 +1592,12 @@ public:
     // Games being published again in the background after a USB drive changed places.
     void UpdateDriveUpdates(std::size_t done, std::size_t total, std::size_t failed = 0);
     void UpdateImportCandidates(std::vector<LiveImportCandidate> candidates, bool scanning);
+    void UpdateLuaToolsPackages(std::vector<LiveLuaToolsPackage> packages, std::string root);
+    void UpdateLuaToolsSearch(std::vector<LiveLuaToolsSearchItem> results, std::string status);
+    void UpdateLuaToolsSources(std::uint32_t app_id, std::vector<LiveLuaToolsSource> sources, std::string status);
+    void UpdateLuaToolsDownload(std::uint32_t app_id, bool ok, std::string status);
+    std::vector<LuaToolsRequest> TakeLuaToolsRequests();
+    bool TakeLuaToolsRefresh();
     // Live mode: requests for the Local store (the Import sheet, the dev request file).
     void RequestImport(ImportRequest request);
     [[nodiscard]] std::vector<ImportRequest> TakeImportRequests();
@@ -2335,6 +2382,8 @@ private:
     bool system_keyboard_available_ = false;
     std::vector<InstallRequest> pending_install_requests_;
     std::vector<ImportRequest> pending_import_requests_;
+    std::vector<LuaToolsRequest> pending_luatools_requests_;
+    bool pending_luatools_refresh_ = false;
     std::vector<GameId> pending_runtime_prepare_requests_;
     std::vector<GameId> pending_prepare_next_requests_;
     std::vector<GameId> pending_prepare_cancels_;
@@ -2664,6 +2713,9 @@ private:
     void refresh_import_sheet();
     void move_import_sheet(int delta);
     void look_for_games();
+    [[nodiscard]] std::vector<std::string> luatools_sheet_actions() const;
+    void open_luatools_sheet();
+    void refresh_luatools_sheet();
     std::string import_programs_key_;  // the candidate whose program list is open
     std::map<GameId, std::string> imported_programs_;  // UpdateImportedPrograms
     bool imported_programs_known_ = false;             // the first UpdateImportedPrograms came
