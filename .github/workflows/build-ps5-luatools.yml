@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-ps5:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: Checkout with submodules
@@ -17,7 +17,9 @@ jobs:
           submodules: recursive
 
       - name: Install build tools
-        run: brew install cmake ninja pkgconf sdl2-compat llvm@18 python
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libsdl2-dev llvm-18 clang-18 lld-18 python3 unzip curl
 
       - name: Fetch PS5 toolchain deps
         run: ./scripts/fetch-deps.sh
@@ -26,7 +28,11 @@ jobs:
         run: ./scripts/build-lapy-helper.sh
 
       - name: Build PS5 package
-        run: PLAYDEN_DEV_BUILD=ON ./scripts/build-homebrew-ps5.sh
+        env:
+          HOST_CXX: clang++-18
+          LLVM_CONFIG: llvm-config-18
+          PLAYDEN_DEV_BUILD: ON
+        run: ./scripts/build-homebrew-ps5.sh
 
       - name: Upload PS5 package artifact
         uses: actions/upload-artifact@v4
