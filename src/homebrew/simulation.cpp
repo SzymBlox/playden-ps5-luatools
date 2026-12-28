@@ -15178,6 +15178,8 @@ void Simulation::activate() {
         open_import_sheet();
     } else if (action_name == "luatools-manage") {
         state_.navigation.modals.clear();
+        state_.editor.active = false;
+        state_.navigation.tabs_focused = false;
         state_.navigation.route = Route::LuaTools;
         state_.navigation.focus_key.clear();
         state_.navigation.tab_focus = TabIndex(Route::LuaTools);

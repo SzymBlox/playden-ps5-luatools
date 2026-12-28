@@ -502,8 +502,9 @@ class Render::Impl
 
         draw_background();
         const bool root = state.navigation.route == Route::Home || state.navigation.route == Route::Library ||
-                          state.navigation.route == Route::Downloads || state.navigation.route == Route::Saves ||
-                          state.navigation.route == Route::Settings || state.navigation.route == Route::Friends;
+                          state.navigation.route == Route::LuaTools || state.navigation.route == Route::Downloads ||
+                          state.navigation.route == Route::Saves || state.navigation.route == Route::Settings ||
+                          state.navigation.route == Route::Friends;
         if (root)
             draw_top_navigation(scene, state.navigation.route, state.reduced_motion);
 
