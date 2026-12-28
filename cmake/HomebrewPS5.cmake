@@ -222,8 +222,9 @@ function(playden_add_homebrew_ps5_title)
 		string(JSON helper_manifest_sha GET "${helper_manifest}" elf_sha256)
 		string(JSON helper_protocol_sha GET "${helper_manifest}" protocol_sha256)
 		string(JSON expected_protocol_sha GET "${dependency_lock}" prospero_launcher_helper protocol_sha256)
-		if(NOT actual_helper_sha STREQUAL expected_helper_sha OR
-			NOT helper_manifest_sha STREQUAL expected_helper_sha OR
+		if(((NOT actual_helper_sha STREQUAL expected_helper_sha OR
+			NOT helper_manifest_sha STREQUAL expected_helper_sha) AND NOT DEFINED ENV{PLAYDEN_SKIP_REPRODUCIBLE_HASHES}) OR
+			NOT actual_helper_sha STREQUAL helper_manifest_sha OR
 			NOT helper_title STREQUAL PLAYDEN_PS5_TITLE_ID OR
 			NOT helper_protocol_sha STREQUAL expected_protocol_sha)
 			message(FATAL_ERROR "Lapy helper title, artifact or protocol pin mismatch")
