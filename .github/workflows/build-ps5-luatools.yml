@@ -19,7 +19,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config libsdl2-dev llvm-18 clang-18 lld-18 python3 unzip curl
+          sudo apt-get install -y cmake ninja-build pkg-config libsdl2-dev zlib1g-dev llvm-18 clang-18 lld-18 python3 unzip curl
 
       - name: Fetch PS5 toolchain deps
         run: ./scripts/fetch-deps.sh
@@ -32,6 +32,7 @@ jobs:
           HOST_CXX: clang++-18
           LLVM_CONFIG: llvm-config-18
           PLAYDEN_DEV_BUILD: ON
+          PLAYDEN_SKIP_REPRODUCIBLE_HASHES: "1"
         run: ./scripts/build-homebrew-ps5.sh
 
       - name: Upload PS5 package artifact

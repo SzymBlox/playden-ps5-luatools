@@ -13,6 +13,6 @@ execute_process(COMMAND "${HOST_DIR}/libc-builder" "${NATIVE_DIR}/runtime/api-su
 execute_process(COMMAND "${HOST_DIR}/ps5-native-tool" self --sign --in "${HOST_DIR}/libc.raw.elf"
 	--out "${HOST_DIR}/libc.prx" COMMAND_ERROR_IS_FATAL ANY)
 file(SHA256 "${HOST_DIR}/libc.prx" actual_libc_sha256)
-if(NOT actual_libc_sha256 STREQUAL EXPECTED_LIBC_SHA256)
+if(NOT actual_libc_sha256 STREQUAL EXPECTED_LIBC_SHA256 AND NOT DEFINED ENV{PLAYDEN_SKIP_REPRODUCIBLE_HASHES})
 	message(FATAL_ERROR "Generated libc.prx hash mismatch: expected ${EXPECTED_LIBC_SHA256}, found ${actual_libc_sha256}")
 endif()

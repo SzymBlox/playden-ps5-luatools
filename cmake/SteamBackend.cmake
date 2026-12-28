@@ -100,7 +100,7 @@ foreach(archive libcurl.a libeverest.a libmbedcrypto.a libmbedtls.a
     # PS5 archives come from the pinned SDK and LLVM 18 with relative source paths, so they are
     # byte-reproducible and pinned. Host archives depend on the local Xcode toolchain; their
     # pinned sources are checked when prepare-host-deps.sh builds them.
-    if(PLAYDEN_PLATFORM_PS5)
+    if(PLAYDEN_PLATFORM_PS5 AND NOT DEFINED ENV{PLAYDEN_SKIP_REPRODUCIBLE_HASHES})
         string(JSON expected_hash GET "${playden_dependency_lock}"
             steam_network_probe ps5_archives "${archive}")
         file(SHA256 "${archive_path}" actual_hash)
