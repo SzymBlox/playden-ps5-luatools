@@ -4550,10 +4550,11 @@ class Render::Impl
                 draw_key_picker(state, view);
             return;
         }
-        if (view.surface != "home" && view.surface != "library" && view.surface != "downloads" &&
-            view.surface != "settings" && view.surface != "details" && view.surface != "qr" &&
-            view.surface != "publisher-qr" && view.surface != "startup" && view.surface != "session" && view.surface != "saves" &&
-            view.surface != "save-details" && view.surface != "manage-games" && view.surface != "friends")
+        if (view.surface != "home" && view.surface != "library" && view.surface != "luatools" &&
+            view.surface != "downloads" && view.surface != "settings" && view.surface != "details" &&
+            view.surface != "qr" && view.surface != "publisher-qr" && view.surface != "startup" &&
+            view.surface != "session" && view.surface != "saves" && view.surface != "save-details" &&
+            view.surface != "manage-games" && view.surface != "friends")
             draw_sheet_overlay(view);
 
         // Live notifications wait behind dialogs (they also stop counting down there).
