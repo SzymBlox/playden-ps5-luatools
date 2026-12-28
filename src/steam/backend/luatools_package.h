@@ -111,4 +111,8 @@ void ScanAndExtractLuaToolsZips(const std::string& storage_root);
 // Removes <storage_root>/luatools/<app_id>/ recursively.
 bool RemoveLuaToolsPackage(const std::string& storage_root, std::uint32_t app_id);
 
+// Loads/saves the optional lua.tools Bearer token at <storage_root>/luatools/token.txt.
+std::string LoadLuaToolsToken(const std::string& storage_root);
+bool SaveLuaToolsToken(const std::string& storage_root, std::string_view token);
+
 }  // namespace playden::steam::luatools

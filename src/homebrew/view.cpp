@@ -524,6 +524,9 @@ class Render::Impl
         case Route::Library:
             draw_library(scene, simulation);
             break;
+        case Route::LuaTools:
+            draw_luatools(route_view, state);
+            break;
         case Route::Downloads:
             draw_queue(scene, route_view, state);
             break;
@@ -958,6 +961,12 @@ class Render::Impl
                 scene_.bordered_rect({x + 2.0F + (index % 2) * 13.0F, cy - 11.0F + (index / 2) * 13.0F, 10.0F, 10.0F},
                                      2.5F, ink.with_alpha(0.0F), w, ink);
             break;
+        case Route::LuaTools: // hexagon/cube
+            scene_.bordered_rect({x + 3.0F, cy - 10.0F, 20.0F, 20.0F}, 5.0F, ink.with_alpha(0.0F), w, ink);
+            scene_.line(x + 9.0F, cy - 3.0F, x + 13.0F, cy + 1.0F, w, ink);
+            scene_.line(x + 13.0F, cy + 1.0F, x + 9.0F, cy + 5.0F, w, ink);
+            scene_.line(x + 14.0F, cy + 5.0F, x + 18.0F, cy + 5.0F, w, ink);
+            break;
         case Route::Downloads: // arrow down to a line
             scene_.line(x + 13.0F, cy - 11.0F, x + 13.0F, cy + 5.0F, w, ink);
             scene_.line(x + 6.0F, cy - 2.0F, x + 13.0F, cy + 5.0F, w, ink);
@@ -1018,6 +1027,7 @@ class Render::Impl
         {
             const Route tab_route = routes[static_cast<std::size_t>(tab)];
             const char *name = tab_route == Route::Home ? "Home" : tab_route == Route::Library ? "Library"
+                             : tab_route == Route::LuaTools ? "LuaTools"
                              : tab_route == Route::Downloads ? "Queue" : tab_route == Route::Saves ? "Saves"
                              : tab_route == Route::Friends ? "Friends" : "Settings";
             const bool active = tab == selected;
@@ -1025,6 +1035,8 @@ class Render::Impl
             const bool friends_tab = tab_route == Route::Friends;
             const float label = fonts_.display.measure(name, 30.0F);
             const std::string count = tab_route == Route::Downloads && pending > 0 ? std::to_string(pending)
+                                    : tab_route == Route::LuaTools && !current_state_->luatools_packages.empty()
+                                        ? std::to_string(current_state_->luatools_packages.size())
                                     : saves_tab && !saves_busy && needs_you > 0 ? std::to_string(needs_you)
                                     : friends_tab && online > 0 ? std::to_string(online) : std::string{};
             const float badge = saves_tab && saves_busy ? 34.0F
@@ -3169,6 +3181,84 @@ class Render::Impl
     }
 
     // The Friends tab (online-steam): its rail (Online, In my games, All) and two columns of friends.
+    void draw_luatools(const ViewData &view, const State &state)
+    {
+        const gfx::Color lt_purple = gfx::Color::rgb(0xA78BFA);
+        const auto focused_key = [&]() -> std::string {
+            if (view.focused_row < 0 || static_cast<std::size_t>(view.focused_row) >= view.rows.size()) return {};
+            return view.rows[static_cast<std::size_t>(view.focused_row)].key;
+        }();
+        const auto focus_of = [&](const ViewRow &row) {
+            const bool focused = route_focus_ && focused_key == row.key;
+            if (focused)
+                stats_.focused_control_key = row.key;
+            return control_focus(row.key, focused);
+        };
+        std::vector<const ViewRow *> cards;
+        float rail_y = 160.0F;
+        for (const ViewRow &row : view.rows)
+        {
+            if (row.key.rfind("luatools-tab-", 0) == 0)
+            {
+                const gfx::Rect entry{kSafeX, rail_y, 300.0F, 60.0F};
+                const float amount = focus_of(row);
+                focus_glow(scene_, entry, amount, true);
+                scene_.rounded_rect(entry, 8.0F, kBackground);
+                if (row.selected)
+                    scene_.rounded_rect(entry, 8.0F, lt_purple.with_alpha(0.18F));
+                focus_ring(scene_, entry, amount, true);
+                ui::text(scene_, fonts_.display, fit(fonts_.display, row.title, 26.0F, 215.0F), kSafeX + 22.0F, rail_y + 40.0F,
+                         26.0F, row.selected ? kText : kSecondary);
+                if (!row.value.empty())
+                    ui::text(scene_, fonts_.regular, row.value, kSafeX + 278.0F, rail_y + 38.0F, 19.0F, lt_purple, gfx::Align::right);
+                rail_y += 66.0F;
+            }
+            else
+            {
+                cards.push_back(&row);
+            }
+        }
+        if (!view.subtitle.empty())
+            ui::paragraph(scene_, fonts_.regular, view.subtitle, kSafeX, rail_y + 28.0F, 20.0F, 300.0F, 28.0F, kSecondary, 4);
+
+        constexpr float left = 444.0F, top = 160.0F, gap_x = 26.0F, pitch = 130.0F, height = 112.0F;
+        constexpr float width = (1824.0F - left - gap_x) * 0.5F;
+        constexpr float viewport = 6 * pitch;
+        int focus_index = 0;
+        for (std::size_t index = 0; index < cards.size(); ++index)
+            if (cards[index]->key == focused_key)
+                focus_index = static_cast<int>(index);
+        const float rows_total = static_cast<float>((cards.size() + 1) / 2);
+        const float focus_top = static_cast<float>(focus_index / 2) * pitch;
+        const float offset = list_scroll("luatools", focus_top, focus_top + height, viewport,
+                                         cards.empty() ? 0.0F : rows_total * pitch - (pitch - height), state.reduced_motion);
+        scene_.push_clip({0.0F, top - 16.0F, kWidth, viewport + 8.0F});
+        for (std::size_t index = 0; index < cards.size(); ++index)
+        {
+            const float y = top + static_cast<float>(index / 2) * pitch - offset;
+            if (y + pitch < top - 16.0F || y > top + viewport)
+                continue;
+            const ViewRow &card = *cards[index];
+            const gfx::Rect box{left + static_cast<float>(index % 2) * (width + gap_x), y, width, height};
+            const float amount = focus_of(card);
+            focus_glow(scene_, box, amount);
+            scene_.rounded_rect(box, 10.0F, kPanel);
+            if (amount > 0.0F)
+                scene_.rounded_rect(box, 10.0F, lt_purple.with_alpha(0.10F * amount));
+            focus_ring(scene_, box, amount);
+            const float val_w = card.value.empty() ? 0.0F : fonts_.semibold.measure(card.value, 20.0F) + 24.0F;
+            ui::text(scene_, fonts_.display, fit(fonts_.display, card.title, 26.0F, box.w - 44.0F - val_w),
+                     box.x + 22.0F, box.y + 44.0F, 26.0F, card.enabled ? kText : kMuted);
+            if (!card.value.empty())
+                ui::text(scene_, fonts_.semibold, card.value, box.x + box.w - 22.0F, box.y + 42.0F, 20.0F,
+                         lt_purple, gfx::Align::right);
+            if (!card.subtitle.empty())
+                ui::text(scene_, fonts_.regular, fit(fonts_.regular, card.subtitle, 19.0F, box.w - 44.0F),
+                         box.x + 22.0F, box.y + 82.0F, 19.0F, kSecondary);
+        }
+        scene_.pop_clip();
+    }
+
     void draw_friends(const ViewData &view, const State &state)
     {
         const auto focused_key = [&]() -> std::string {

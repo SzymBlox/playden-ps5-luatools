@@ -528,9 +528,11 @@ InstallRunner::Result SteamInstallRunner::Run(const StoredSession& session, std:
         if (lt_pkg->LoadManifest(grant.depot_id, grant.manifest_gid, grant.key, out, &reason)) {
           return InstallError::kNone;
         }
-        if (!luatools_token_.empty() && grant.manifest_gid != 0) {
+        const std::string active_token =
+            !luatools_token_.empty() ? luatools_token_ : luatools::LoadLuaToolsToken(luatools_root_);
+        if (!active_token.empty() && grant.manifest_gid != 0) {
           luatools::LuaToolsClient lt_client(cdn_.ca_bundle());
-          const auto dl = lt_client.DownloadDepotManifest(grant.depot_id, grant.manifest_gid, luatools_token_, stop);
+          const auto dl = lt_client.DownloadDepotManifest(grant.depot_id, grant.manifest_gid, active_token, stop);
           if (stop.load()) return InstallError::kCanceled;
           if (dl.ok) {
             const std::string fname = std::to_string(grant.depot_id) + "_" + std::to_string(grant.manifest_gid) + ".manifest";

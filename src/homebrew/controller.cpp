@@ -2322,10 +2322,15 @@ void Controller::TickLuaTools() {
     }
     if (done) done();
   }
+  if (auto tok = model_.TakeLuaToolsTokenSave()) {
+    steam::luatools::SaveLuaToolsToken(luatools_root_, *tok);
+  }
   const bool refresh = model_.TakeLuaToolsRefresh();
   if (!luatools_scanned_ || refresh) {
     luatools_scanned_ = true;
     steam::luatools::ScanAndExtractLuaToolsZips(luatools_root_);
+    auto disk_token = steam::luatools::LoadLuaToolsToken(luatools_root_);
+    if (!disk_token.empty()) model_.UpdateLuaToolsToken(std::move(disk_token));
     const auto found = steam::luatools::ListLuaToolsPackages(luatools_root_);
     std::vector<LiveLuaToolsPackage> packages;
     packages.reserve(found.size());

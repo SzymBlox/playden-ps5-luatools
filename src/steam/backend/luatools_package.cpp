@@ -723,4 +723,20 @@ bool RemoveLuaToolsPackage(const std::string& storage_root, std::uint32_t app_id
   return RemoveDirRecursive(LuaToolsAppDir(storage_root, app_id));
 }
 
+std::string LoadLuaToolsToken(const std::string& storage_root) {
+  if (storage_root.empty()) return {};
+  std::vector<std::uint8_t> bytes;
+  if (!ReadFileBytes(LuaToolsRootDir(storage_root) + "/token.txt", 16 * 1024, &bytes)) return {};
+  const auto trimmed = Trim(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  return std::string(trimmed);
+}
+
+bool SaveLuaToolsToken(const std::string& storage_root, std::string_view token) {
+  if (storage_root.empty()) return false;
+  const std::string dir = LuaToolsRootDir(storage_root);
+  if (!MakeDirs(dir)) return false;
+  const auto clean = Trim(token);
+  return WriteFileBytes(dir + "/token.txt", reinterpret_cast<const std::uint8_t*>(clean.data()), clean.size());
+}
+
 }  // namespace playden::steam::luatools

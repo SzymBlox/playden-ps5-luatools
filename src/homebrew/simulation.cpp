@@ -227,6 +227,7 @@ std::string route_name(Route route) {
     case Route::PublisherSignIn: return "publisher-qr";
     case Route::Home: return "home";
     case Route::Library: return "library";
+    case Route::LuaTools: return "luatools";
     case Route::Downloads: return "downloads";
     case Route::Settings: return "settings";
     case Route::Details: return "details";
@@ -1802,6 +1803,17 @@ bool Simulation::TakeLuaToolsRefresh() { return std::exchange(pending_luatools_r
 
 std::vector<LuaToolsRequest> Simulation::TakeLuaToolsRequests() {
     return std::exchange(pending_luatools_requests_, {});
+}
+
+void Simulation::UpdateLuaToolsToken(std::string token) {
+    if (!live() || token == state_.luatools_token) return;
+    state_.luatools_token = std::move(token);
+    rebuild_view();
+}
+
+std::optional<std::string> Simulation::TakeLuaToolsTokenSave() {
+    if (!std::exchange(pending_luatools_token_save_, false)) return std::nullopt;
+    return state_.luatools_token;
 }
 
 void Simulation::UpdateLuaToolsSearch(std::vector<LiveLuaToolsSearchItem> results, std::string status) {
@@ -11930,6 +11942,89 @@ void Simulation::rebuild_view() {
         view_.legends = {"Cross Open", job.kind == SavesJobKind::None ? "Triangle Sync all" : "Triangle Stop", "Circle Back", "L1/R1 Sections"};
         if (job.kind == SavesJobKind::None && !saves_awaiting_account().empty())
             view_.legends.insert(view_.legends.begin() + 2, "Square Upload all");
+    } else if (state_.navigation.route == Route::LuaTools) {
+        view_.title = "LuaTools";
+        static constexpr std::array<const char*, 3> sections = {"Search / Add", "Manifests", "Account"};
+        auto& section = state_.navigation.luatools_section;
+        section = std::clamp(section, 0, 2);
+        const std::string folder = state_.luatools_root.empty() ? std::string("luatools/") : (state_.luatools_root + "/luatools/");
+        if (state_.luatools_busy) {
+            view_.subtitle = state_.luatools_status.empty() ? "Contacting Steam / LuaTools…" : state_.luatools_status;
+        } else if (!state_.luatools_status.empty()) {
+            view_.subtitle = state_.luatools_status;
+        } else {
+            view_.subtitle = "Folder: " + folder;
+        }
+
+        for (int i = 0; i < 3; ++i) {
+            auto& entry = row("luatools-tab-" + std::to_string(i), RowKind::Choice, sections[static_cast<std::size_t>(i)],
+                              "luatools-tab");
+            entry.selected = (i == section);
+            if (i == 0 && !state_.luatools_results.empty()) entry.value = std::to_string(state_.luatools_results.size());
+            else if (i == 1 && !state_.luatools_packages.empty()) entry.value = std::to_string(state_.luatools_packages.size());
+            else if (i == 2) entry.value = state_.luatools_token.empty() ? "Guest" : "Token";
+        }
+
+        if (section == 0) {
+            auto& s = row("lt-card-search", RowKind::Action, "Search Steam / AppID", "luatools-search");
+            s.subtitle = state_.luatools_query.empty() ? "Type game name or AppID (e.g. Portal 2 or 620)" : state_.luatools_query;
+            s.value = "Search";
+
+            auto& f = row("lt-card-featured", RowKind::Action, "Browse Top Sellers", "luatools-featured");
+            f.subtitle = "Load popular Steam games";
+            f.value = state_.luatools_busy ? "Loading…" : "Steam";
+            f.enabled = !state_.luatools_busy;
+
+            if (state_.luatools_selected_app != 0) {
+                for (std::size_t i = 0; i < state_.luatools_sources.size(); ++i) {
+                    const auto& src = state_.luatools_sources[i];
+                    auto& dl = row("lt-card-dl-" + std::to_string(i), RowKind::Action,
+                                   "Download: " + src.name, "luatools-dl-" + std::to_string(i));
+                    dl.subtitle = (state_.luatools_selected_name.empty()
+                        ? ("AppID " + std::to_string(state_.luatools_selected_app))
+                        : state_.luatools_selected_name) + " · " + src.status;
+                    dl.value = "Get .zip";
+                    dl.enabled = !state_.luatools_busy;
+                }
+            }
+            for (const auto& r : state_.luatools_results) {
+                auto& item = row("lt-card-pick-" + std::to_string(r.app_id), RowKind::Action,
+                                 r.name, "luatools-pick-" + std::to_string(r.app_id));
+                item.subtitle = "AppID " + std::to_string(r.app_id) + " · Check LuaTools sources";
+                item.value = "Select";
+                item.game_id = GameId::Steam(r.app_id);
+            }
+        } else if (section == 1) {
+            auto& ref = row("lt-card-refresh", RowKind::Action, "Scan for manifests", "luatools-refresh");
+            ref.subtitle = "Extract <appid>.zip in " + folder + " and reload";
+            ref.value = "Scan";
+
+            for (const auto& pkg : state_.luatools_packages) {
+                auto& item = row("lt-card-app-" + std::to_string(pkg.app_id), RowKind::Action,
+                                 pkg.name, "luatools-app-" + std::to_string(pkg.app_id));
+                item.subtitle = "AppID " + std::to_string(pkg.app_id) + " · " +
+                                std::to_string(pkg.depot_count) + (pkg.depot_count == 1 ? " depot · " : " depots · ") +
+                                std::to_string(pkg.manifest_count) + (pkg.manifest_count == 1 ? " manifest" : " manifests");
+                item.value = pkg.total_bytes > 0 ? format_bytes(pkg.total_bytes) : std::string("Install");
+                item.game_id = GameId::Steam(pkg.app_id);
+            }
+        } else {
+            auto& tok = row("lt-card-token", RowKind::Action, "lua.tools Account Token", "luatools-token");
+            tok.subtitle = state_.luatools_token.empty()
+                ? ("Not set. Paste via keyboard or FTP to " + folder + "token.txt")
+                : ("Saved in " + folder + "token.txt");
+            tok.value = state_.luatools_token.empty() ? "Set" : "Configured";
+
+            auto& ref = row("lt-card-refresh", RowKind::Action, "Reload token.txt & manifests", "luatools-refresh");
+            ref.subtitle = "Re-read " + folder + "token.txt and scan packages";
+            ref.value = "Reload";
+        }
+
+        if (state_.navigation.focus_key.empty() || std::none_of(view_.rows.begin(), view_.rows.end(), [this](const ViewRow& item) {
+                return item.key == state_.navigation.focus_key;
+            })) {
+            state_.navigation.focus_key = view_.rows.size() > 3 ? view_.rows[3].key : "luatools-tab-" + std::to_string(section);
+        }
     } else if (state_.navigation.route == Route::Friends) {
         view_.title = "Friends";
         static constexpr std::array<const char*, 3> sections = {"Online", "In my games", "All"};
@@ -13061,7 +13156,8 @@ void Simulation::commit_editor() {
     else if (state_.editor.purpose == "LuaTools token") {
         state_.editor.active = false;
         state_.luatools_token = trimmed(state_.editor.value);
-        state_.luatools_status = state_.luatools_token.empty() ? "Token cleared." : "lua.tools token saved.";
+        pending_luatools_token_save_ = true;
+        state_.luatools_status = state_.luatools_token.empty() ? "Token cleared." : "lua.tools token saved to token.txt.";
         return;
     }
     else if (state_.editor.purpose == "Search recipes") {
@@ -13350,7 +13446,7 @@ void Simulation::cancel() {
 }
 
 std::vector<Route> TabRoutes() {
-    std::vector<Route> routes = {Route::Home, Route::Library, Route::Downloads, Route::Saves};
+    std::vector<Route> routes = {Route::Home, Route::Library, Route::LuaTools, Route::Downloads, Route::Saves};
     if (rt::OnlineSteamEnabled()) routes.push_back(Route::Friends);
     routes.push_back(Route::Settings);
     return routes;
@@ -13456,8 +13552,8 @@ void Simulation::move(int delta_x, int delta_y, bool repeat) {
 bool Simulation::tab_bar_shown() const {
     const auto route = state_.navigation.route;
     return state_.navigation.modals.empty() && !state_.editor.active &&
-           (route == Route::Home || route == Route::Library || route == Route::Downloads || route == Route::Saves ||
-            route == Route::Settings || (route == Route::Friends && rt::OnlineSteamEnabled()));
+           (route == Route::Home || route == Route::Library || route == Route::LuaTools || route == Route::Downloads ||
+            route == Route::Saves || route == Route::Settings || (route == Route::Friends && rt::OnlineSteamEnabled()));
 }
 
 void Simulation::move_content(int delta_x, int delta_y) {
@@ -13465,6 +13561,7 @@ void Simulation::move_content(int delta_x, int delta_y) {
     if (state_.navigation.route == Route::Settings && move_settings(delta_x, delta_y)) return;
     if (state_.navigation.route == Route::Saves && move_saves(delta_x, delta_y)) return;
     if (state_.navigation.route == Route::Friends && move_friends(delta_x, delta_y)) return;
+    if (state_.navigation.route == Route::LuaTools && move_luatools(delta_x, delta_y)) return;
     if (state_.navigation.route == Route::ManageGames && move_manage(delta_x, delta_y)) return;
     const int columns = state_.navigation.route == Route::Library ? 6 : 1;
     const int delta = delta_y != 0 ? delta_y * columns : delta_x;
@@ -15080,7 +15177,16 @@ void Simulation::activate() {
     } else if (action_name == "import-manage") {
         open_import_sheet();
     } else if (action_name == "luatools-manage") {
-        open_luatools_sheet();
+        state_.navigation.modals.clear();
+        state_.navigation.route = Route::LuaTools;
+        state_.navigation.focus_key.clear();
+        state_.navigation.tab_focus = TabIndex(Route::LuaTools);
+        pending_luatools_refresh_ = true;
+    } else if (action_name == "luatools-tab") {
+        const auto& focused = state_.navigation.focus_key;
+        if (focused.rfind("luatools-tab-", 0) == 0) {
+            state_.navigation.luatools_section = std::clamp(std::stoi(focused.substr(13)), 0, 2);
+        }
     } else if (action_name == "luatools-search") {
         start_editor("LuaTools search", state_.luatools_query, false);
     } else if (action_name == "luatools-token") {
@@ -22780,6 +22886,50 @@ bool Simulation::invite_offered(GameId game) const {
 
 // The Friends tab: its rail (Online, In my games, All) and two columns of friends. Up and Down on the rail switch the
 // section; Right enters the friends, Left from the first column returns to the rail. Up from the top reaches the tab bar.
+bool Simulation::move_luatools(int delta_x, int delta_y) {
+    if (view_.rows.empty()) return true;
+    const auto rail = [](const ViewRow& item) { return item.key.rfind("luatools-tab-", 0) == 0; };
+    std::vector<int> tiles;
+    for (int index = 0; index < static_cast<int>(view_.rows.size()); ++index)
+        if (view_.rows[static_cast<std::size_t>(index)].key.rfind("lt-card-", 0) == 0) tiles.push_back(index);
+    const int current = std::clamp(view_.focused_row, 0, static_cast<int>(view_.rows.size()) - 1);
+    const auto focus = [this](int index) {
+        state_.navigation.selected_index = index;
+        state_.navigation.focus_key = view_.rows[static_cast<std::size_t>(index)].key;
+    };
+    if (rail(view_.rows[static_cast<std::size_t>(current)])) {
+        if (delta_y != 0) {
+            const int section = std::clamp(state_.navigation.luatools_section + (delta_y > 0 ? 1 : -1), 0, 2);
+            if (section == state_.navigation.luatools_section) return true;
+            state_.navigation.luatools_section = section;
+            state_.navigation.focus_key = "luatools-tab-" + std::to_string(section);
+            state_.navigation.selected_index = section;
+        } else if (delta_x > 0 && !tiles.empty()) {
+            focus(tiles.front());
+        }
+        return true;
+    }
+    const auto here = std::find(tiles.begin(), tiles.end(), current);
+    if (here == tiles.end()) return true;
+    const int place = static_cast<int>(here - tiles.begin());
+    const int count = static_cast<int>(tiles.size());
+    if (delta_x < 0 && place % 2 == 0) {
+        state_.navigation.focus_key = "luatools-tab-" + std::to_string(state_.navigation.luatools_section);
+        state_.navigation.selected_index = state_.navigation.luatools_section;
+        return true;
+    }
+    int target = place;
+    if (delta_x != 0) target = place + (delta_x > 0 ? 1 : -1);
+    else if (delta_y != 0) target = place + (delta_y > 0 ? 2 : -2);
+    if (delta_x > 0 && place % 2 == 1) target = place;
+    if (target < 0 || target >= count) {
+        if (delta_y > 0 && place / 2 < (count - 1) / 2) target = count - 1;
+        else return true;
+    }
+    if (target != place) focus(tiles[static_cast<std::size_t>(target)]);
+    return true;
+}
+
 bool Simulation::move_friends(int delta_x, int delta_y) {
     if (view_.rows.empty()) return true;
     const auto rail = [](const ViewRow& item) { return item.key.rfind("friends-filter-", 0) == 0; };

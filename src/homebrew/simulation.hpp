@@ -38,7 +38,7 @@ namespace playden::homebrew {
 
 using GameId = playden::GameId;
 
-enum class Route { Startup, SignIn, Home, Library, Downloads, Settings, Details, Session, Saves, SaveDetails, ManageGames, Friends, PublisherSignIn };
+enum class Route { Startup, SignIn, Home, Library, LuaTools, Downloads, Settings, Details, Session, Saves, SaveDetails, ManageGames, Friends, PublisherSignIn };
 // The tab bar's routes, left to right: Home, Library, Queue, Saves, then Friends with online-steam
 // (runtime::OnlineSteamEnabled), then Settings.
 std::vector<Route> TabRoutes();
@@ -1145,6 +1145,8 @@ struct Navigation {
     int saves_filter = 0;
     // Friends tab (online-steam): the section its rail shows (0 Online, 1 In my games, 2 All).
     int friends_filter = 0;
+    // LuaTools tab: 0 Search / Add, 1 Manifests, 2 Account / Token.
+    int luatools_section = 0;
     GameId save_id;
     ManageTab manage_tab = ManageTab::Uninstall;  // Manage installed games: the open tab
 };
@@ -1596,7 +1598,9 @@ public:
     void UpdateLuaToolsSearch(std::vector<LiveLuaToolsSearchItem> results, std::string status);
     void UpdateLuaToolsSources(std::uint32_t app_id, std::vector<LiveLuaToolsSource> sources, std::string status);
     void UpdateLuaToolsDownload(std::uint32_t app_id, bool ok, std::string status);
+    void UpdateLuaToolsToken(std::string token);
     std::vector<LuaToolsRequest> TakeLuaToolsRequests();
+    std::optional<std::string> TakeLuaToolsTokenSave();
     bool TakeLuaToolsRefresh();
     // Live mode: requests for the Local store (the Import sheet, the dev request file).
     void RequestImport(ImportRequest request);
@@ -2384,6 +2388,7 @@ private:
     std::vector<ImportRequest> pending_import_requests_;
     std::vector<LuaToolsRequest> pending_luatools_requests_;
     bool pending_luatools_refresh_ = false;
+    bool pending_luatools_token_save_ = false;
     std::vector<GameId> pending_runtime_prepare_requests_;
     std::vector<GameId> pending_prepare_next_requests_;
     std::vector<GameId> pending_prepare_cancels_;
@@ -2855,6 +2860,7 @@ private:
     // Details: Invite friends is offered (online-steam, the game set to Online and ready to play, friends listed).
     [[nodiscard]] bool invite_offered(GameId game) const;
     bool move_friends(int delta_x, int delta_y);
+    bool move_luatools(int delta_x, int delta_y);
     void open_join_sheet(std::uint64_t steam_id);
     void open_friend_game(GameId game);  // a friend's game page, from the Friends tab
     void open_invite_sheet(GameId game);
