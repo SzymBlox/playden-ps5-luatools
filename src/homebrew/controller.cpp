@@ -2395,8 +2395,22 @@ void Controller::TickLuaTools() {
       } else {
         std::string save_err;
         ok = steam::luatools::SaveLuaToolsZip(root, req.app_id, dl.body, &save_err);
-        status = ok ? ("Downloaded and extracted manifest for AppID " + std::to_string(req.app_id))
-                    : ("Extract failed: " + save_err);
+        if (ok) {
+          if (auto pkg = steam::luatools::LoadLuaToolsPackage(root, req.app_id)) {
+            for (const auto& depot : pkg->ResolveDepots()) {
+              if (luatools_cancel_.load()) break;
+              const std::uint64_t gid = depot.manifest_gid.value_or(0);
+              if (gid == 0 || pkg->FindManifestPath(depot.id, gid).has_value()) continue;
+              const auto mdl = client.DownloadDepotManifest(depot.id, gid, req.token, luatools_cancel_);
+              if (mdl.ok) {
+                const std::string fname = std::to_string(depot.id) + "_" + std::to_string(gid) + ".manifest";
+                steam::luatools::SaveLuaToolsFile(root, req.app_id, fname, mdl.body);
+              }
+            }
+          }
+        }
+        status = ok ? ("Downloaded manifest for AppID " + std::to_string(req.app_id) + ". Switch to Manifests tab to install.")
+                    : ("Save failed: " + save_err);
       }
       apply = [this, app_id = req.app_id, ok, status = std::move(status)]() mutable {
         model_.UpdateLuaToolsDownload(app_id, ok, std::move(status));

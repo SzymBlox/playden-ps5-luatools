@@ -438,13 +438,12 @@ std::vector<DepotInfo> LuaToolsPackage::ResolveDepots() const {
   if (!lua_) return depots;
   for (const auto& entry : lua_->entries) {
     if (!entry.has_key) continue;
-    DepotInfo info;
-    info.id = entry.id;
-    info.name = entry.comment.empty() ? ("Depot " + std::to_string(entry.id)) : entry.comment;
-    info.os_list = "windows";
-    info.source_app = app_id_;
-    info.owner_app = app_id_;
-    info.size = entry.size_on_disk;
+    // Skip non-Windows depots (e.g. "(macos)", "(linux)").
+    if (!entry.comment.empty() && !ContainsNoCase(entry.comment, "windows") &&
+        (ContainsNoCase(entry.comment, "macos") || ContainsNoCase(entry.comment, "linux") ||
+         ContainsNoCase(entry.comment, "(osx)"))) {
+      continue;
+    }
 
     std::uint64_t gid = entry.manifest_gid != 0 ? entry.manifest_gid : entry.commented_manifest_gid;
     if (gid == 0) {
@@ -460,6 +459,16 @@ std::vector<DepotInfo> LuaToolsPackage::ResolveDepots() const {
         }
       }
     }
+    // Skip base app key entries that have no manifest GID or local manifest file.
+    if (gid == 0 && !FindManifestPath(entry.id, 0).has_value()) continue;
+
+    DepotInfo info;
+    info.id = entry.id;
+    info.name = entry.comment.empty() ? ("Depot " + std::to_string(entry.id)) : entry.comment;
+    info.os_list = "windows";
+    info.source_app = app_id_;
+    info.owner_app = app_id_;
+    info.size = entry.size_on_disk;
     if (gid != 0) info.manifest_gid = gid;
     depots.push_back(std::move(info));
   }
@@ -618,6 +627,15 @@ bool SaveLuaToolsZip(const std::string& storage_root, std::uint32_t app_id, cons
                      std::string* error) {
   if (storage_root.empty() || app_id == 0 || zip_bytes.empty()) {
     if (error) *error = "invalid arguments";
+    return false;
+  }
+  // Some lua.tools sources (e.g. Luie) return a raw .lua file directly instead of a .zip archive.
+  if (zip_bytes.size() < 2 || zip_bytes[0] != 'P' || zip_bytes[1] != 'K') {
+    const std::string_view text(reinterpret_cast<const char*>(zip_bytes.data()), zip_bytes.size());
+    if (ParseLuaText(text, app_id).has_value()) {
+      return SaveLuaToolsFile(storage_root, app_id, std::to_string(app_id) + ".lua", zip_bytes, error);
+    }
+    if (error) *error = "response was neither a zip archive nor a valid .lua file";
     return false;
   }
   const std::string app_dir = LuaToolsAppDir(storage_root, app_id);
