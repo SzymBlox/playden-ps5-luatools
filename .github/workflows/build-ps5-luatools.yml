@@ -6,6 +6,9 @@ on:
     branches: [main, master, develop]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ps5:
     runs-on: ubuntu-24.04
@@ -19,7 +22,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config libsdl2-dev zlib1g-dev llvm-18 clang-18 lld-18 python3 unzip curl
+          sudo apt-get install -y cmake ninja-build pkg-config libsdl2-dev zlib1g-dev llvm-18 clang-18 lld-18 python3 unzip zip curl
 
       - name: Fetch PS5 toolchain deps
         run: ./scripts/fetch-deps.sh
@@ -41,3 +44,13 @@ jobs:
           name: playden-ps5-luatools-FAKE77031
           path: build/homebrew-ps5/dist/FAKE77031
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/homebrew-ps5/dist
+          zip -r playden-ps5-luatools-FAKE77031.zip FAKE77031
+          gh release create "v0.14.0-luatools.${{ github.run_number }}" playden-ps5-luatools-FAKE77031.zip \
+            --title "PlayDen PS5 + LuaTools (v0.14.0-luatools.${{ github.run_number }})" \
+            --notes "Full-screen PC-style LuaTools tab in top navigation bar (Search/Add, Manifests, Account), persistent token.txt support, and direct Steam CDN installation."
