@@ -2721,6 +2721,7 @@ private:
     [[nodiscard]] std::vector<std::string> luatools_sheet_actions() const;
     void open_luatools_sheet();
     void refresh_luatools_sheet();
+    void ensure_luatools_games_in_library();
     std::string import_programs_key_;  // the candidate whose program list is open
     std::map<GameId, std::string> imported_programs_;  // UpdateImportedPrograms
     bool imported_programs_known_ = false;             // the first UpdateImportedPrograms came

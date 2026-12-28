@@ -1790,11 +1790,36 @@ void Simulation::RequestImport(ImportRequest request) {
 
 std::vector<ImportRequest> Simulation::TakeImportRequests() { return std::exchange(pending_import_requests_, {}); }
 
+void Simulation::ensure_luatools_games_in_library() {
+    auto ensure_steam = [this](GameId gid, const std::string& title) {
+        if (gid.store != Store::kSteam || find_game(state_, gid)) return;
+        Game rec;
+        rec.id = gid;
+        rec.title = title;
+        state_.games.push_back(std::move(rec));
+    };
+    for (const auto& inst : state_.installations) {
+        if (inst.game_id.store != Store::kSteam) continue;
+        std::string title = "Steam app " + inst.game_id.value;
+        for (const auto& pkg : state_.luatools_packages) {
+            if (pkg.app_id == inst.game_id.steam_app().value_or(0) && !pkg.name.empty()) {
+                title = pkg.name;
+                break;
+            }
+        }
+        ensure_steam(inst.game_id, title);
+    }
+    for (const auto& job : state_.jobs) {
+        if (job.game_id.store == Store::kSteam) ensure_steam(job.game_id, job.title);
+    }
+}
+
 void Simulation::UpdateLuaToolsPackages(std::vector<LiveLuaToolsPackage> packages, std::string root) {
     if (!live()) return;
     if (packages == state_.luatools_packages && root == state_.luatools_root) return;
     state_.luatools_packages = std::move(packages);
     state_.luatools_root = std::move(root);
+    ensure_luatools_games_in_library();
     refresh_luatools_sheet();
     rebuild_view();
 }
@@ -4635,6 +4660,7 @@ void Simulation::UpdateInstalls(const std::vector<LiveInstallJob>& jobs, const s
     state_.jobs = std::move(projected);
     sync_self_update_job();
     state_.installations = std::move(installations);
+    ensure_luatools_games_in_library();
     apply_live_volume_usage();
     refresh_manage_games();
     refresh_drm_notices_row();  // installed or not decides whether its files' notice counts
@@ -5812,6 +5838,7 @@ bool Simulation::UpdateLibrary(LibraryUpdate update) {
         for (auto& game : state_.games)
             if (game.id.store > update.source) merged.push_back(std::move(game));
         state_.games = std::move(merged);
+        ensure_luatools_games_in_library();
 
         const auto current_visible = visible_games();
         const auto retained = std::find_if(current_visible.begin(), current_visible.end(), [prior_id](const Game* game) {

@@ -337,6 +337,20 @@ std::optional<LuaContents> ParseLuaText(std::string_view text, std::uint32_t app
     while (!stripped.empty() && (stripped.front() == '-' || stripped.front() == ' ' || stripped.front() == '\t'))
       stripped.remove_prefix(1);
 
+    // Header comment like "-- 1671210 - DELTARUNE"
+    if (commented && app_id_hint != 0) {
+      const auto dash = stripped.find(" - ");
+      if (dash != std::string_view::npos) {
+        std::uint32_t hdr_id = 0;
+        if (ParseU32(stripped.substr(0, dash), &hdr_id) && hdr_id == app_id_hint) {
+          const auto hdr_name = Trim(stripped.substr(dash + 3));
+          if (!hdr_name.empty() && comment_by_id.find(hdr_id) == comment_by_id.end()) {
+            comment_by_id[hdr_id] = std::string(hdr_name);
+          }
+        }
+      }
+    }
+
     std::uint32_t pin_depot = 0;
     std::uint64_t pin_gid = 0;
     std::uint64_t pin_size = 0;
@@ -760,6 +774,22 @@ bool SaveLuaToolsToken(const std::string& storage_root, std::string_view token) 
   if (!MakeDirs(dir)) return false;
   const auto clean = Trim(token);
   return WriteFileBytes(dir + "/token.txt", reinterpret_cast<const std::uint8_t*>(clean.data()), clean.size());
+}
+
+std::string LoadLuaToolsRefreshToken(const std::string& storage_root) {
+  if (storage_root.empty()) return {};
+  std::vector<std::uint8_t> bytes;
+  if (!ReadFileBytes(LuaToolsRootDir(storage_root) + "/refresh_token.txt", 4096, &bytes)) return {};
+  const auto trimmed = Trim(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  return std::string(trimmed);
+}
+
+bool SaveLuaToolsRefreshToken(const std::string& storage_root, std::string_view token) {
+  if (storage_root.empty()) return false;
+  const std::string dir = LuaToolsRootDir(storage_root);
+  if (!MakeDirs(dir)) return false;
+  const auto clean = Trim(token);
+  return WriteFileBytes(dir + "/refresh_token.txt", reinterpret_cast<const std::uint8_t*>(clean.data()), clean.size());
 }
 
 }  // namespace playden::steam::luatools

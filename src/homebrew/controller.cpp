@@ -2272,6 +2272,9 @@ void Controller::TickUninstalls() {
         break;
       case UninstallAction::Kind::kFinished:
         title_only_uninstalls_.erase(id);
+        if (const auto app = id.steam_app(); app && !luatools_root_.empty()) {
+          if (steam::luatools::RemoveLuaToolsPackage(luatools_root_, *app)) luatools_scanned_ = false;
+        }
         model_.NotifyUninstallFinished(id);
         // The details of the installed game had its DLC for that install only (Steam: its version and language; GOG:
         // its language): the install sheet asks again with every version's and Settings' language's sizes.
@@ -2386,7 +2389,21 @@ void Controller::TickLuaTools() {
         model_.UpdateLuaToolsSources(app_id, std::move(srcs), std::move(status));
       };
     } else if (req.kind == LuaToolsRequestKind::DownloadManifest) {
-      const auto dl = client.DownloadManifestZip(req.app_id, req.source, req.token, luatools_cancel_);
+      std::string active_token = req.token;
+      auto dl = client.DownloadManifestZip(req.app_id, req.source, active_token, luatools_cancel_);
+      if (!luatools_cancel_.load() && !dl.ok && dl.status_code == 401) {
+        const auto rtok = steam::luatools::LoadLuaToolsRefreshToken(root);
+        if (!rtok.empty()) {
+          const auto refreshed = client.RefreshAccessToken(rtok, luatools_cancel_);
+          if (refreshed.ok) {
+            active_token = refreshed.access_token;
+            steam::luatools::SaveLuaToolsToken(root, active_token);
+            if (!refreshed.refresh_token.empty())
+              steam::luatools::SaveLuaToolsRefreshToken(root, refreshed.refresh_token);
+            dl = client.DownloadManifestZip(req.app_id, req.source, active_token, luatools_cancel_);
+          }
+        }
+      }
       if (luatools_cancel_.load()) return;
       bool ok = false;
       std::string status;
@@ -2401,7 +2418,7 @@ void Controller::TickLuaTools() {
               if (luatools_cancel_.load()) break;
               const std::uint64_t gid = depot.manifest_gid.value_or(0);
               if (gid == 0 || pkg->FindManifestPath(depot.id, gid).has_value()) continue;
-              const auto mdl = client.DownloadDepotManifest(depot.id, gid, req.token, luatools_cancel_);
+              const auto mdl = client.DownloadDepotManifest(depot.id, gid, active_token, luatools_cancel_);
               if (mdl.ok) {
                 const std::string fname = std::to_string(depot.id) + "_" + std::to_string(gid) + ".manifest";
                 steam::luatools::SaveLuaToolsFile(root, req.app_id, fname, mdl.body);
@@ -2412,7 +2429,8 @@ void Controller::TickLuaTools() {
         status = ok ? ("Downloaded manifest for AppID " + std::to_string(req.app_id) + ". Switch to Manifests tab to install.")
                     : ("Save failed: " + save_err);
       }
-      apply = [this, app_id = req.app_id, ok, status = std::move(status)]() mutable {
+      apply = [this, app_id = req.app_id, ok, active_token, status = std::move(status)]() mutable {
+        if (!active_token.empty()) model_.UpdateLuaToolsToken(std::move(active_token));
         model_.UpdateLuaToolsDownload(app_id, ok, std::move(status));
       };
     }

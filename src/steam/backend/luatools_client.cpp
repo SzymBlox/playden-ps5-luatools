@@ -213,4 +213,47 @@ std::vector<SteamSearchEntry> LuaToolsClient::FetchFeaturedGames(const std::atom
   return items;
 }
 
+LuaToolsAuthTokens LuaToolsClient::RefreshAccessToken(const std::string& refresh_token, const std::atomic<bool>& cancel) {
+  LuaToolsAuthTokens out;
+  if (refresh_token.empty()) {
+    out.error = "empty refresh token";
+    return out;
+  }
+  HttpRequest req;
+  req.method = HttpMethod::kPost;
+  req.url = std::string(kSupabaseUrl) + "/auth/v1/token?grant_type=refresh_token";
+  req.timeout_ms = 15'000;
+  req.max_response_bytes = 64 * 1024;
+  req.headers.push_back({"apikey", kSupabaseAnonKey});
+  req.headers.push_back({"Content-Type", "application/json"});
+  const std::string payload = "{\"refresh_token\":\"" + refresh_token + "\"}";
+  req.body.assign(payload.begin(), payload.end());
+
+  const auto res = Send(req, cancel);
+  if (res.error != HttpError::kNone) {
+    out.error = HttpErrorName(res.error);
+    return out;
+  }
+  if (res.status_code < 200 || res.status_code >= 300) {
+    out.error = "http " + std::to_string(res.status_code);
+    return out;
+  }
+  const std::string_view body(reinterpret_cast<const char*>(res.body.data()), res.body.size());
+  const auto parsed = json::Parse(body);
+  if (!parsed || !parsed->is_object()) {
+    out.error = "invalid json";
+    return out;
+  }
+  const auto* acc = parsed->Find("access_token");
+  const auto* ref = parsed->Find("refresh_token");
+  if (!acc || !acc->is_string() || acc->text().empty()) {
+    out.error = "missing access_token";
+    return out;
+  }
+  out.ok = true;
+  out.access_token = acc->text();
+  if (ref && ref->is_string() && !ref->text().empty()) out.refresh_token = ref->text();
+  return out;
+}
+
 }  // namespace playden::steam::luatools

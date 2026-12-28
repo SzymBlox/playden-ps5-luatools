@@ -118,4 +118,8 @@ bool RemoveLuaToolsPackage(const std::string& storage_root, std::uint32_t app_id
 std::string LoadLuaToolsToken(const std::string& storage_root);
 bool SaveLuaToolsToken(const std::string& storage_root, std::string_view token);
 
+// Loads/saves the optional Supabase refresh_token at <storage_root>/luatools/refresh_token.txt.
+std::string LoadLuaToolsRefreshToken(const std::string& storage_root);
+bool SaveLuaToolsRefreshToken(const std::string& storage_root, std::string_view token);
+
 }  // namespace playden::steam::luatools

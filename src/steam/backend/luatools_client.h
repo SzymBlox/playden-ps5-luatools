@@ -14,6 +14,9 @@
 namespace playden::steam::luatools {
 
 inline constexpr const char* kLuaToolsApiBaseUrl = "https://lua.tools";
+inline constexpr const char* kSupabaseUrl = "https://db.lua.tools";
+inline constexpr const char* kSupabaseAnonKey =
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjE3NzYwMzkzNzYsImV4cCI6MTg5MzQ1NjAwMCwicm9sZSI6ImFub24iLCJpc3MiOiJzdXBhYmFzZSJ9.f_-K38u3odjltP-g_67FVmG32Vg-_-k-lNBvIaVUVBM";
 inline constexpr const char* kManifestBackendUrl = "http://167.235.229.108";
 inline constexpr const char* kManifestBackendUserAgent = "secretgoonpoon";
 inline constexpr const char* kSteamStoreSearchUrl = "https://store.steampowered.com/api/storesearch/";
@@ -29,6 +32,13 @@ struct LuaToolsHttpResult {
   long status_code = 0;
   std::string error;
   std::vector<std::uint8_t> body;
+};
+
+struct LuaToolsAuthTokens {
+  bool ok = false;
+  std::string access_token;
+  std::string refresh_token;
+  std::string error;
 };
 
 // HTTP client for LuaTools manifest backend, lua.tools API, and Steam store search.
@@ -58,6 +68,9 @@ class LuaToolsClient {
 
   // Public Steam featured top sellers (no auth required).
   std::vector<SteamSearchEntry> FetchFeaturedGames(const std::atomic<bool>& cancel, std::string* error = nullptr);
+
+  // Refreshes an expired access_token using a Supabase refresh_token.
+  LuaToolsAuthTokens RefreshAccessToken(const std::string& refresh_token, const std::atomic<bool>& cancel);
 
  private:
   HttpResponse Send(const HttpRequest& request, const std::atomic<bool>& cancel);
