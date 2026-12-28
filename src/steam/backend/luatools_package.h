@@ -87,6 +87,9 @@ class LuaToolsPackage {
 // Returns "<storage_root>/luatools".
 std::string LuaToolsRootDir(const std::string& storage_root);
 
+// Ensures "<storage_root>/luatools" exists on disk.
+bool EnsureLuaToolsDir(const std::string& storage_root);
+
 // Returns "<storage_root>/luatools/<app_id>".
 std::string LuaToolsAppDir(const std::string& storage_root, std::uint32_t app_id);
 

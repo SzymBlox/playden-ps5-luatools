@@ -564,6 +564,11 @@ std::string LuaToolsRootDir(const std::string& storage_root) {
   return storage_root + "/luatools";
 }
 
+bool EnsureLuaToolsDir(const std::string& storage_root) {
+  if (storage_root.empty()) return false;
+  return MakeDirs(LuaToolsRootDir(storage_root));
+}
+
 std::string LuaToolsAppDir(const std::string& storage_root, std::uint32_t app_id) {
   return LuaToolsRootDir(storage_root) + "/" + std::to_string(app_id);
 }

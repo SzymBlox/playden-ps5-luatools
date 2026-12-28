@@ -2328,6 +2328,7 @@ void Controller::TickLuaTools() {
   const bool refresh = model_.TakeLuaToolsRefresh();
   if (!luatools_scanned_ || refresh) {
     luatools_scanned_ = true;
+    steam::luatools::EnsureLuaToolsDir(luatools_root_);
     steam::luatools::ScanAndExtractLuaToolsZips(luatools_root_);
     auto disk_token = steam::luatools::LoadLuaToolsToken(luatools_root_);
     if (!disk_token.empty()) model_.UpdateLuaToolsToken(std::move(disk_token));
